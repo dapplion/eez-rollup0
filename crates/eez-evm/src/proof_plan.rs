@@ -1,12 +1,12 @@
 //! EVM-side concrete impl of
-//! [`eez_protocol::ProofPlanResolver`].
+//! [`crate::protocol::ProofPlanResolver`].
 //!
 //! Reads `EEZ.rollups(rid).rollupContract`,
 //! `Rollup.checkProofSystemsAndGetVkeys(candidates)`, and
 //! `IRollupContract.getTimestampAndBlockHash()` over an alloy
 //! provider; assembles the result into a
-//! `ProofPlan<EvmProtocol>` validated against
-//! [`eez_protocol::ProofPlan::check_invariants`] before
+//! `ProofPlan` validated against
+//! [`crate::protocol::ProofPlan::check_invariants`] before
 //! return.
 //!
 //! # Reader abstraction
@@ -39,12 +39,11 @@ use alloy_primitives::{Address, U256};
 use alloy_provider::DynProvider;
 use alloy_sol_types::sol;
 use async_trait::async_trait;
-use eez_protocol::{
+use crate::protocol::{
     ExecutorError, ExecutorErrorKind, ExecutorResult, ProofPlan, ProofPlanResolver, RollupId,
     RollupProofAssignment, TimestampAndBlockHash,
 };
 
-use crate::EvmProtocol;
 
 // ── Solidity bindings ─────────────────────────────────────────────
 
@@ -212,7 +211,7 @@ impl RollupReader for AlloyRollupReader {
 // ── Resolver ──────────────────────────────────────────────────────
 
 /// EVM-side concrete impl of
-/// [`eez_protocol::ProofPlanResolver`].
+/// [`crate::protocol::ProofPlanResolver`].
 ///
 /// Holds the batch-wide candidate PS set (sorted ascending by
 /// address; validated at construction) and a [`RollupReader`] for
@@ -290,8 +289,8 @@ impl<R: RollupReader> EvmProofPlanResolver<R> {
 }
 
 #[async_trait]
-impl<R: RollupReader> ProofPlanResolver<EvmProtocol> for EvmProofPlanResolver<R> {
-    async fn resolve(&self, touched: &[RollupId]) -> ExecutorResult<ProofPlan<EvmProtocol>> {
+impl<R: RollupReader> ProofPlanResolver for EvmProofPlanResolver<R> {
+    async fn resolve(&self, touched: &[RollupId]) -> ExecutorResult<ProofPlan> {
         // Sort + dedup the touched set into canonical batch order.
         // Duplicates are silently collapsed (the on-chain
         // `_validateStructure` would reject duplicate rollupIds
@@ -367,7 +366,7 @@ impl<R: RollupReader> ProofPlanResolver<EvmProtocol> for EvmProofPlanResolver<R>
             vk_matrix.push(vkeys);
         }
 
-        let plan = ProofPlan::<EvmProtocol> {
+        let plan = ProofPlan {
             proof_systems: candidates.clone(),
             rollup_assignments,
             per_rollup_context,

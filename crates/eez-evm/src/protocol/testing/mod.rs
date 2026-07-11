@@ -11,8 +11,8 @@
 //! # What lives here
 //!
 //! - [`FakeChainClient`] — one canonical fake that implements both
-//!   [`ChainClient`](crate::ChainClient) and
-//!   [`EntryChainClient`](crate::EntryChainClient). Shared across
+//!   [`ChainClient`](crate::protocol::ChainClient) and
+//!   [`EntryChainClient`](crate::protocol::EntryChainClient). Shared across
 //!   every test module that needs a non-network client double.
 //! - [`FakeChainSession`] — companion session that replays scripted
 //!   outcomes; used by the fake's `begin_execution_session`.

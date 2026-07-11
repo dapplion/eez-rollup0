@@ -7,16 +7,16 @@
 //! # Composition output shape
 //!
 //! ```text
-//!   Composition<P>
-//!   ├── source:  SourceComposition<P>
+//!   Composition
+//!   ├── source:  SourceComposition
 //!   │             ├── rollup_id          : RollupId
-//!   │             ├── batch              : P::Batch             chain-shaped table-loading batch
+//!   │             ├── batch              : crate::batch::EvmBatch             chain-shaped table-loading batch
 //!   │             └── entry_payload      : Vec<u8>              encoded entry-chain calldata
 //!   │                                                           (L1-style: postAndVerifyBatch; L2-style: loadExecutionTable)
 //!   │
-//!   └── targets: Vec<TargetComposition<P>>                       one per target rollup, ordered
+//!   └── targets: Vec<TargetComposition>                       one per target rollup, ordered
 //!                 ├── rollup_id            : RollupId
-//!                 ├── batch                : P::Batch            chain-shaped table-loading batch
+//!                 ├── batch                : crate::batch::EvmBatch            chain-shaped table-loading batch
 //!                 ├── load_table_payload   : Vec<u8>             encoded load-execution-table calldata
 //!                 └── execute_payload      : Vec<u8>             encoded execute-cross-chain-call calldata
 //! ```
@@ -26,9 +26,7 @@
 //! payload straight into a wallet for signing + broadcast.
 
 use serde::{Deserialize, Serialize};
-
-use crate::protocol::ChainProtocol;
-use crate::rollup_id::RollupId;
+use crate::protocol::rollup_id::RollupId;
 
 /// A cross-chain call detected, dispatched, and recorded with its
 /// execution outcome.
@@ -43,12 +41,12 @@ use crate::rollup_id::RollupId;
 /// The action hash is not stored here. It is a derived value the
 /// protocol (via `ChainProtocol`) computes from these raw fields when
 /// building entries. Keeping it out of the struct makes
-/// [`crate::ChainProtocol::build_batch`] the single source of truth
+/// [`crate::protocol::ChainProtocol::build_batch`] the single source of truth
 /// for hashes.
-pub struct ExecutedAction<P: ChainProtocol + ?Sized> {
+pub struct ExecutedAction {
     /// Address of the target contract on the target chain.
     /// Spec: `Action.targetAddress` / `L2ToL1Call.targetAddress`.
-    pub target_address: P::Address,
+    pub target_address: ::alloy_primitives::Address,
     /// Rollup ID of the target chain. Spec: `Action.targetRollupId`.
     pub target_rollup_id: RollupId,
     /// Rollup ID of the chain that triggered this call. Spec:
@@ -64,11 +62,11 @@ pub struct ExecutedAction<P: ChainProtocol + ?Sized> {
     pub source_rollup_id: RollupId,
     /// Address of the caller on the source chain. Spec:
     /// `Action.sourceAddress` / `L2ToL1Call.sourceAddress`.
-    pub source_address: P::Address,
+    pub source_address: ::alloy_primitives::Address,
     /// Calldata for the cross-chain call. Spec: `Action.data`.
-    pub data: P::Calldata,
+    pub data: ::alloy_primitives::Bytes,
     /// Value transferred with the call. Spec: `Action.value`.
-    pub value: P::Value,
+    pub value: ::alloy_primitives::U256,
     /// Execution outcome from the target-chain executor. `Pending`
     /// from `Dispatcher::open_call` until `Dispatcher::close_call`
     /// resolves it; `Resolved { .. }` thereafter.
@@ -82,7 +80,7 @@ pub struct ExecutedAction<P: ChainProtocol + ?Sized> {
     /// for top-level calls (see `IEEZ.sol`'s `L2ToL1Call` struct
     /// under the multi-prover protocol; formerly
     /// `CrossChainCall.revertSpan`). Populated post-close by
-    /// [`Dispatcher::annotate_revert_span`](crate::Dispatcher::annotate_revert_span)
+    /// [`Dispatcher::annotate_revert_span`](crate::protocol::Dispatcher::annotate_revert_span)
     /// when the inspector observes the frame returning with
     /// `InstructionResult::Revert`.
     pub revert_span: Option<u32>,
@@ -111,17 +109,17 @@ pub struct StaticMeta;
 
 // Manual Clone + Debug: `#[derive]` generates overly strict bounds
 // (`P: Clone` / `P: Debug`) rather than bounds on the field types
-// (`P::Address: Clone` etc.). Hand-written impls use only the
+// (`::alloy_primitives::Address: Clone` etc.). Hand-written impls use only the
 // associated-type bounds `ChainProtocol` already supplies.
-impl<P: ChainProtocol + ?Sized> Clone for ExecutedAction<P> {
+impl Clone for ExecutedAction {
     fn clone(&self) -> Self {
         Self {
-            target_address: self.target_address.clone(),
+            target_address: self.target_address,
             target_rollup_id: self.target_rollup_id,
             source_rollup_id: self.source_rollup_id,
-            source_address: self.source_address.clone(),
+            source_address: self.source_address,
             data: self.data.clone(),
-            value: self.value.clone(),
+            value: self.value,
             outcome: self.outcome.clone(),
             revert_span: self.revert_span,
             static_meta: self.static_meta.clone(),
@@ -129,7 +127,7 @@ impl<P: ChainProtocol + ?Sized> Clone for ExecutedAction<P> {
     }
 }
 
-impl<P: ChainProtocol + ?Sized> std::fmt::Debug for ExecutedAction<P> {
+impl std::fmt::Debug for ExecutedAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExecutedAction")
             .field("target_address", &self.target_address)
@@ -158,7 +156,7 @@ impl<P: ChainProtocol + ?Sized> std::fmt::Debug for ExecutedAction<P> {
 /// reconstruction.
 ///
 /// Does NOT carry the checkpoint (overlay + witness); that lives on
-/// [`ExecutionResponse`](crate::ExecutionResponse).
+/// [`ExecutionResponse`](crate::protocol::ExecutionResponse).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExecutionOutcome {
     /// `open_call` placeholder. Replaced with `Resolved` by `close_call`.
@@ -235,12 +233,12 @@ impl ExecutionOutcome {
 ///
 /// Mirrors [`TargetComposition`] so both sides of the composition carry
 /// raw entries AND pre-encoded calldata.
-pub struct SourceComposition<P: ChainProtocol + ?Sized> {
+pub struct SourceComposition {
     /// Rollup ID of the source chain.
     pub rollup_id: RollupId,
     /// Chain-shaped batch the source rollup will consume — see
     /// [`ChainProtocol::Batch`].
-    pub batch: P::Batch,
+    pub batch: crate::batch::EvmBatch,
     /// Encoded calldata for the entry-chain tx that loads `batch`.
     /// Dialect-dependent: L1-style emits `postAndVerifyBatch(...)`;
     /// L2-style emits `loadExecutionTable(...)`.
@@ -248,9 +246,9 @@ pub struct SourceComposition<P: ChainProtocol + ?Sized> {
 }
 
 // Manual Clone: `#[derive(Clone)]` generates `P: Clone` rather than
-// `P::Batch: Clone`, which narrows callers unnecessarily. Hand-written
+// `crate::batch::EvmBatch: Clone`, which narrows callers unnecessarily. Hand-written
 // impl uses only the bounds already supplied by `ChainProtocol`.
-impl<P: ChainProtocol + ?Sized> Clone for SourceComposition<P> {
+impl Clone for SourceComposition {
     fn clone(&self) -> Self {
         Self {
             rollup_id: self.rollup_id,
@@ -263,7 +261,7 @@ impl<P: ChainProtocol + ?Sized> Clone for SourceComposition<P> {
 // Manual Debug: `ChainProtocol::Batch` doesn't require `Debug`, so
 // `#[derive(Debug)]` wouldn't compile. Terse output anyway —
 // `entry_payload.len()` is what's actionable for diagnostics.
-impl<P: ChainProtocol + ?Sized> std::fmt::Debug for SourceComposition<P> {
+impl std::fmt::Debug for SourceComposition {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SourceComposition")
             .field("rollup_id", &self.rollup_id)
@@ -276,12 +274,12 @@ impl<P: ChainProtocol + ?Sized> std::fmt::Debug for SourceComposition<P> {
 ///
 /// Uses `Vec` (not `HashMap`) for ordering — upstream's invariant 2
 /// requires deterministic output from identical inputs.
-pub struct TargetComposition<P: ChainProtocol + ?Sized> {
+pub struct TargetComposition {
     /// Rollup ID of the target chain this entry describes.
     pub rollup_id: RollupId,
     /// Chain-shaped batch this target rollup will consume — see
     /// [`ChainProtocol::Batch`].
-    pub batch: P::Batch,
+    pub batch: crate::batch::EvmBatch,
     /// Encoded payload for loading the target execution table.
     pub load_table_payload: Vec<u8>,
     /// Encoded payload for executing the first cross-chain call.
@@ -289,8 +287,8 @@ pub struct TargetComposition<P: ChainProtocol + ?Sized> {
 }
 
 // Manual Clone + Debug — `derive` would infer overly strict
-// `P: Clone` / unreachable `P::Batch: Debug` bounds.
-impl<P: ChainProtocol + ?Sized> Clone for TargetComposition<P> {
+// `P: Clone` / unreachable `crate::batch::EvmBatch: Debug` bounds.
+impl Clone for TargetComposition {
     fn clone(&self) -> Self {
         Self {
             rollup_id: self.rollup_id,
@@ -301,7 +299,7 @@ impl<P: ChainProtocol + ?Sized> Clone for TargetComposition<P> {
     }
 }
 
-impl<P: ChainProtocol + ?Sized> std::fmt::Debug for TargetComposition<P> {
+impl std::fmt::Debug for TargetComposition {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TargetComposition")
             .field("rollup_id", &self.rollup_id)
@@ -311,24 +309,24 @@ impl<P: ChainProtocol + ?Sized> std::fmt::Debug for TargetComposition<P> {
     }
 }
 
-/// Output of [`compose_transaction`](crate::compose_transaction) —
+/// Output of [`compose_transaction`](crate::protocol::compose_transaction) —
 /// everything needed for all chains.
 ///
 /// Symmetric: the source side and every target side both carry entries
 /// AND pre-encoded calldata. Callers wrap each payload in a tx of their
 /// choice to finalize. `targets` ordering is significant (invariant 2).
 /// N=2 means `targets` has exactly one element; the design supports any N.
-pub struct Composition<P: ChainProtocol + ?Sized> {
+pub struct Composition {
     /// Source-chain output (exactly one source per composition).
-    pub source: SourceComposition<P>,
+    pub source: SourceComposition,
     /// Per-target outputs, one per target rollup. Order is significant.
-    pub targets: Vec<TargetComposition<P>>,
+    pub targets: Vec<TargetComposition>,
 }
 
 // Manual Clone + Debug — same reason pattern as the inner halves
 // above: derive would infer overly strict `P: Clone`; Debug is
 // deliberately terse (just `targets.len()`).
-impl<P: ChainProtocol + ?Sized> Clone for Composition<P> {
+impl Clone for Composition {
     fn clone(&self) -> Self {
         Self {
             source: self.source.clone(),
@@ -337,7 +335,7 @@ impl<P: ChainProtocol + ?Sized> Clone for Composition<P> {
     }
 }
 
-impl<P: ChainProtocol + ?Sized> std::fmt::Debug for Composition<P> {
+impl std::fmt::Debug for Composition {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Composition")
             .field("source", &self.source)

@@ -34,7 +34,7 @@
 
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy_sol_types::SolValue;
-use eez_protocol::RollupId;
+use crate::protocol::RollupId;
 
 use crate::types::ActionSol;
 

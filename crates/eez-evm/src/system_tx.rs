@@ -35,7 +35,7 @@ use crate::entries::{
     encode_execute_incoming,
 };
 use crate::types::{ExecutionEntrySol, L2ExecutionEntrySol, loadExecutionTableCall};
-use eez_protocol::RollupId;
+use crate::protocol::RollupId;
 
 /// Per-follower configuration the system-tx builder needs. The
 /// composer and deriver each build one from their own startup config.
@@ -87,7 +87,7 @@ pub fn build_inbound_system_txs(
     let mut out: Vec<Bytes> = Vec::new();
     for entry in entries {
         // `destinationRollupId` is `uint256` on-chain; rollup ids fit
-        // in u64 by construction (`eez_protocol::RollupId`).
+        // in u64 by construction (`crate::protocol::RollupId`).
         let dest_rollup = u64::try_from(entry.destinationRollupId).unwrap_or(u64::MAX);
         if dest_rollup != cfg.this_rollup_id {
             continue;

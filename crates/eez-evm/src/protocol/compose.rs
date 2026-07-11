@@ -15,23 +15,22 @@
 //! ```
 //!
 //! Used in tests or one-shot scripts when you already hold concrete
-//! handles. Long-lived services use [`Composer`](crate::Composer), which
+//! handles. Long-lived services use [`Composer`](crate::protocol::Composer), which
 //! caches clients and opens sessions on each call before delegating
 //! here.
 //!
 //! The pipeline is chain-agnostic (no reth dep), so the whole
 //! composition can be tested against in-memory fakes.
 //!
-//! [`Dispatcher`]: crate::composition::Dispatcher
+//! [`Dispatcher`]: crate::protocol::composition::Dispatcher
 
 use std::collections::HashMap;
 
-use crate::composition::{CompositionBuilder, Rollup};
-use crate::error::CompositionResult;
-use crate::executor::EntryChainClient;
-use crate::protocol::ChainProtocol;
-use crate::rollup_id::RollupId;
-use crate::types::{Composition, ExecutedAction};
+use crate::protocol::composition::{CompositionBuilder, Rollup};
+use crate::protocol::error::CompositionResult;
+use crate::protocol::executor::EntryChainClient;
+use crate::protocol::rollup_id::RollupId;
+use crate::protocol::types::{Composition, ExecutedAction};
 
 /// Run one cross-chain composition end-to-end.
 ///
@@ -47,22 +46,17 @@ use crate::types::{Composition, ExecutedAction};
 ///
 /// # Errors
 ///
-/// Returns any [`CompositionError`](crate::error::CompositionError)
+/// Returns any [`CompositionError`](crate::protocol::error::CompositionError)
 /// surfaced by `simulate_source_tx` (decode / provider / EVM / per-call
 /// dispatch) or `finalize` (empty inputs, unknown target, invalid
 /// checkpoint, CCM failure).
-pub async fn compose_transaction<
-    P: ChainProtocol
-        + crate::capabilities::SettlesOutbound
-        + crate::capabilities::ConsumesInbound
-        + 'static,
->(
-    protocol: &P,
-    entry_client: &(dyn EntryChainClient<Protocol = P> + Send + Sync),
+pub async fn compose_transaction(
+    protocol: &crate::EvmProtocol,
+    entry_client: &(dyn EntryChainClient + Send + Sync),
     raw_tx: &[u8],
     entry_id: RollupId,
-    rollups: HashMap<RollupId, Rollup<P>>,
-) -> CompositionResult<Composition<P>> {
+    rollups: HashMap<RollupId, Rollup>,
+) -> CompositionResult<Composition> {
     compose_transaction_recorded(protocol, entry_client, raw_tx, entry_id, rollups)
         .await
         .map(|(composition, _recorded)| composition)
@@ -88,18 +82,13 @@ pub async fn compose_transaction<
     fields(entry = %entry_id, tx_len = raw_tx.len()),
     err,
 )]
-pub async fn compose_transaction_recorded<
-    P: ChainProtocol
-        + crate::capabilities::SettlesOutbound
-        + crate::capabilities::ConsumesInbound
-        + 'static,
->(
-    protocol: &P,
-    entry_client: &(dyn EntryChainClient<Protocol = P> + Send + Sync),
+pub async fn compose_transaction_recorded(
+    protocol: &crate::EvmProtocol,
+    entry_client: &(dyn EntryChainClient + Send + Sync),
     raw_tx: &[u8],
     entry_id: RollupId,
-    rollups: HashMap<RollupId, Rollup<P>>,
-) -> CompositionResult<(Composition<P>, Vec<ExecutedAction<P>>)> {
+    rollups: HashMap<RollupId, Rollup>,
+) -> CompositionResult<(Composition, Vec<ExecutedAction>)> {
     let mut builder = CompositionBuilder::new(entry_id, rollups);
     entry_client
         .simulate_source_tx(raw_tx.to_vec(), &mut builder)

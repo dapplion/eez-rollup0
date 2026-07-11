@@ -13,7 +13,6 @@
 
 use alloy_primitives::{Address, B256, Bytes, U256};
 
-use eez_evm::EvmProtocol;
 use eez_evm_inspector::{OverlayChannelHandle, SessionInspectorFactory};
 use reth_evm::{ConfigureEvm, Evm as _};
 use reth_evm_ethereum::EthEvmConfig;
@@ -23,7 +22,7 @@ use reth_trie_common::{HashedPostState, KeccakKeyHasher};
 use revm::DatabaseCommit;
 use revm::database::CacheState;
 
-use eez_protocol::{
+use eez_evm::protocol::{
     Dispatcher, ExecutionRequest, ExecutionResponse, ExecutorError, ExecutorErrorKind,
     ExecutorResult, RollupId, TargetBatchSimulation, TargetExecutionSession, TargetTransaction,
 };
@@ -224,7 +223,7 @@ impl LocalExecutionSession {
         value: &U256,
         source_address: &Address,
         source_rollup: RollupId,
-    ) -> ExecutorResult<eez_protocol::ExecutionOutcome> {
+    ) -> ExecutorResult<eez_evm::protocol::ExecutionOutcome> {
         let tx_env = self.build_tx_env(destination, calldata, value, source_address, source_rollup);
         let caller = tx_env.caller;
         let pre_root = self.current_root;
@@ -270,7 +269,7 @@ impl LocalExecutionSession {
         value: &U256,
         source_address: &Address,
         source_rollup: RollupId,
-    ) -> ExecutorResult<eez_protocol::ExecutionOutcome> {
+    ) -> ExecutorResult<eez_evm::protocol::ExecutionOutcome> {
         let tx_env = self.build_tx_env(destination, calldata, value, source_address, source_rollup);
         let caller = tx_env.caller;
         let pre_root = self.current_root;
@@ -299,7 +298,7 @@ impl LocalExecutionSession {
 
     /// Shared post-commit bookkeeping: commit the revm bundle, compute
     /// the post-state root, advance `current_root`, log, and emit an
-    /// [`ExecutionOutcome`](eez_protocol::ExecutionOutcome).
+    /// [`ExecutionOutcome`](eez_evm::protocol::ExecutionOutcome).
     fn commit_and_finish(
         &mut self,
         pre_root: B256,
@@ -307,7 +306,7 @@ impl LocalExecutionSession {
         gas_used: u64,
         success: bool,
         changes: revm::primitives::map::AddressHashMap<revm::state::Account>,
-    ) -> ExecutorResult<eez_protocol::ExecutionOutcome> {
+    ) -> ExecutorResult<eez_evm::protocol::ExecutionOutcome> {
         self.state.commit(changes);
 
         let post_root = compute_state_root(&mut self.state, self.state_provider.as_ref())?;
@@ -345,7 +344,7 @@ impl LocalExecutionSession {
             return_len = return_data.len(),
             "target call completed");
 
-        Ok(eez_protocol::ExecutionOutcome::Resolved {
+        Ok(eez_evm::protocol::ExecutionOutcome::Resolved {
             return_data: return_data.to_vec(),
             pre_state_root: pre_root.0,
             post_state_root: post_root.0,
@@ -392,13 +391,12 @@ impl LocalExecutionSession {
 
 #[async_trait::async_trait]
 impl TargetExecutionSession for LocalExecutionSession {
-    type Protocol = EvmProtocol;
 
     async fn execute(
         &mut self,
-        req: ExecutionRequest<Self::Protocol>,
-        dispatcher: &mut (dyn Dispatcher<Protocol = Self::Protocol> + Send),
-    ) -> ExecutorResult<ExecutionResponse<Self::Protocol>> {
+        req: ExecutionRequest,
+        dispatcher: &mut (dyn Dispatcher + Send),
+    ) -> ExecutorResult<ExecutionResponse> {
         // Pitfall #3 invariant: this method runs SYNCHRONOUSLY under
         // the caller's `Handle::block_on`. Do NOT introduce a real
         // `.await` on I/O here or in `execute_internal*` — the target-
@@ -433,7 +431,7 @@ impl TargetExecutionSession for LocalExecutionSession {
 
         let pre = outcome.pre_state_root().copied().unwrap_or([0u8; 32]);
         let post = outcome.post_state_root().copied().unwrap_or([0u8; 32]);
-        let checkpoint = eez_protocol::ExecutionCheckpoint {
+        let checkpoint = eez_evm::protocol::ExecutionCheckpoint {
             version: 1,
             chain_id: self.chain_id,
             base_block_number: 0,
@@ -450,14 +448,14 @@ impl TargetExecutionSession for LocalExecutionSession {
         })
     }
 
-    async fn checkpoint(&mut self) -> ExecutorResult<eez_protocol::SessionSnapshot> {
+    async fn checkpoint(&mut self) -> ExecutorResult<eez_evm::protocol::SessionSnapshot> {
         // Opaque snapshot carrying the current root only. The full
         // revm `State<DB>` deep-clone is tracked as known debt — see
         // CLAUDE.md "Known limitations".
         Ok(Box::new(self.current_root.0) as Box<dyn std::any::Any + Send>)
     }
 
-    async fn rollback(&mut self, snapshot: eez_protocol::SessionSnapshot) -> ExecutorResult<()> {
+    async fn rollback(&mut self, snapshot: eez_evm::protocol::SessionSnapshot) -> ExecutorResult<()> {
         let root: [u8; 32] = *snapshot.downcast::<[u8; 32]>().map_err(|_e| {
             ExecutorError::from(ExecutorErrorKind::Encoding(
                 "LocalExecutionSession::rollback: snapshot type mismatch".into(),
@@ -470,8 +468,8 @@ impl TargetExecutionSession for LocalExecutionSession {
     /// Placeholder checkpoint until overlay/witness recording is implemented.
     async fn take_checkpoint(
         &mut self,
-    ) -> Option<eez_protocol::ProtocolCheckpoint<Self::Protocol>> {
-        Some(eez_protocol::ExecutionCheckpoint {
+    ) -> Option<eez_evm::protocol::ProtocolCheckpoint> {
+        Some(eez_evm::protocol::ExecutionCheckpoint {
             version: 1,
             chain_id: self.chain_id,
             base_block_number: 0,
@@ -488,7 +486,7 @@ impl TargetExecutionSession for LocalExecutionSession {
 /// `executeIncomingCrossChainCall`) on a fresh target state.
 pub(super) fn simulate_local_transactions(
     target: &ChainProvider,
-    txs: &[TargetTransaction<EvmProtocol>],
+    txs: &[TargetTransaction],
 ) -> ExecutorResult<TargetBatchSimulation> {
     tracing::debug!(batch_size = txs.len(), "simulating target tx batch");
     if txs.is_empty() {
