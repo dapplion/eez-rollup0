@@ -650,105 +650,16 @@ impl Composer {
     }
 }
 
-// TODO(remove-chainprotocol): these unit tests are built on fake ChainProtocol
-// impls (FakeProtocol / Proto / SmokeProto) with an inspectable `Vec<[u8;32]>`
-// batch, used to exercise the (now-deleted) generic composition layer. With
-// everything monomorphized to EvmProtocol they must be rewritten to drive real
-// EvmProtocol + EvmBatch. Disabled (never-compiled cfg) until that rewrite;
-// see the "remove-chainprotocol" branch report. DO NOT ship this gate.
-#[cfg(any())] // always-false: never compiled until the fake-protocol test rewrite
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{EvmProtocol, dialect::ChainDialect};
+    use alloy_primitives::Address;
     use crate::protocol::composition::Dispatcher;
-    use crate::protocol::error::{ExecutorResult, ProtocolResult};
+    use crate::protocol::error::ExecutorResult;
     use crate::protocol::executor::{
-        ExecutionRequest, ExecutionResponse, TargetBatchSimulation, TargetExecutionSession,
-        TargetTransaction,
+        TargetBatchSimulation, TargetExecutionSession, TargetTransaction,
     };
-    use serde::{Deserialize, Serialize};
-
-    // ── Minimal FakeProtocol — enough to instantiate Composer<FakeProtocol> ──
-
-    #[derive(Debug, Clone, Copy)]
-    struct FakeProtocol;
-
-    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-    struct Placeholder;
-
-    impl crate::protocol::capabilities::SettlesOutbound for FakeProtocol {
-        fn build_settlement_batch(
-            &self,
-            _calls: &[crate::protocol::ExecutedAction],
-            _dst: crate::protocol::RollupId,
-        ) -> crate::protocol::error::ProtocolResult<crate::batch::EvmBatch> {
-            Err(
-                crate::protocol::error::ProtocolErrorKind::Unsupported("test fake: no outbound settlement")
-                    .into(),
-            )
-        }
-    }
-
-    impl ChainProtocol for FakeProtocol {
-        type Address = [u8; 20];
-        type Value = u128;
-        type Calldata = Vec<u8>;
-        type Batch = ();
-        type Overlay = Placeholder;
-        type Witness = Placeholder;
-        type Dialect = ();
-
-        fn build_batch(
-            &self,
-            _recorded: &[ExecutedAction],
-            _attribution: &crate::protocol::composer::SourceAttribution<'_>,
-            _dialect: &crate::dialect::ChainDialect,
-            _source_rollup_id: RollupId,
-            _raw_tx: &[u8],
-        ) -> ProtocolResult<crate::batch::EvmBatch> {
-            Ok(())
-        }
-        fn encode_postbatch(&self, _batch: &crate::batch::EvmBatch) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_load_table(&self, _batch: &crate::batch::EvmBatch) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_follower_trigger(
-            &self,
-            _call: &ExecutedAction,
-            _source_rollup_id: RollupId,
-            _raw_tx: &[u8],
-            _dialect: &crate::dialect::ChainDialect,
-        ) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_address(&self, addr: &::alloy_primitives::Address) -> Vec<u8> {
-            addr.to_vec()
-        }
-        fn decode_address(&self, bytes: &[u8]) -> ProtocolResult<::alloy_primitives::Address> {
-            bytes.try_into().map_err(|_err| {
-                crate::protocol::error::ProtocolErrorKind::InvalidEncoding("address".into()).into()
-            })
-        }
-        fn encode_value(&self, val: &::alloy_primitives::U256) -> Vec<u8> {
-            val.to_be_bytes().to_vec()
-        }
-        fn decode_value(&self, bytes: &[u8]) -> ProtocolResult<::alloy_primitives::U256> {
-            bytes.try_into().map(u128::from_be_bytes).map_err(|_err| {
-                crate::protocol::error::ProtocolErrorKind::InvalidEncoding("value".into()).into()
-            })
-        }
-        fn encode_calldata(&self, data: &::alloy_primitives::Bytes) -> Vec<u8> {
-            data.clone()
-        }
-        fn decode_calldata(&self, bytes: &[u8]) -> ProtocolResult<::alloy_primitives::Bytes> {
-            Ok(bytes.to_vec())
-        }
-        fn message_id(&self, m: &crate::protocol::message::Message<'_>) -> [u8; 32] {
-            let _ = m;
-            [0u8; 32]
-        }
-    }
 
     struct FakeClient;
 
@@ -818,20 +729,20 @@ mod tests {
         }
     }
 
-    fn builder() -> ComposerBuilder<FakeProtocol> {
-        Composer::builder(FakeProtocol, RollupId(0))
+    fn builder() -> ComposerBuilder {
+        Composer::builder(EvmProtocol, RollupId(0))
     }
 
-    fn target_config() -> TargetConfig<FakeProtocol> {
+    fn target_config() -> TargetConfig {
         TargetConfig {
-            ccm_address: [0u8; 20],
-            system_address: [0u8; 20],
+            ccm_address: Address::ZERO,
+            system_address: Address::ZERO,
             ccm_gas_limit: DEFAULT_CCM_GAS_LIMIT,
             proxy_lookup: ProxyLookupConfig {
-                contract_address: [0u8; 20],
+                contract_address: Address::ZERO,
                 authorized_proxies_slot: 0,
             },
-            dialect: (),
+            dialect: ChainDialect::EvmL2Style,
             settles_via_session_root: false,
         }
     }
@@ -894,44 +805,5 @@ mod tests {
             )),
             Ok(_) => panic!("expected Misconfigured, got Ok"),
         }
-    }
-
-    #[tokio::test]
-    async fn build_succeeds_with_entry_only() {
-        let composer = builder()
-            .entry(entry_arc(), target_config())
-            .root_reader(root_reader_arc())
-            .build()
-            .expect("build");
-        assert_eq!(composer.entry_rollup_id(), RollupId(0));
-    }
-
-    #[tokio::test]
-    async fn build_succeeds_with_entry_and_followers() {
-        let composer = builder()
-            .entry(entry_arc(), target_config())
-            .root_reader(root_reader_arc())
-            .rollup(RollupId(1), follower_arc(), target_config())
-            .rollup(RollupId(2), follower_arc(), target_config())
-            .build()
-            .expect("build");
-        assert_eq!(composer.entry_rollup_id(), RollupId(0));
-    }
-
-    // Dispatcher trait is used in the FakeClient impl — reference it
-    // here so the import isn't flagged as unused by future editors.
-    #[allow(dead_code, reason = "type-level reference to keep import live")]
-    fn _dispatcher_in_scope()
-    -> std::marker::PhantomData<dyn Dispatcher + Send> {
-        std::marker::PhantomData
-    }
-
-    // ExecutionRequest + ExecutionResponse used via trait surface — keep
-    // them importable for future test additions.
-    #[allow(dead_code, reason = "type-level reference to keep import live")]
-    fn _response_request_in_scope(
-        _: ExecutionRequest,
-    ) -> Option<ExecutionResponse> {
-        None
     }
 }

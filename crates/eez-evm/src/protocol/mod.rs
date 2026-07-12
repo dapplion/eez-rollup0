@@ -19,12 +19,6 @@ pub mod rolling_hash;
 pub mod rollup_id;
 pub mod types;
 
-/// Test doubles (`FakeChainClient` / `FakeChainSession`) for unit-testing a
-/// `ChainProtocol` / `ChainClient` impl. Gated by the `testing` feature so
-/// consumers opt in via `features = ["testing"]`; visible to this crate's own
-/// tests without the flag.
-#[cfg(any(test, feature = "testing"))]
-pub mod testing;
 
 mod assertions;
 

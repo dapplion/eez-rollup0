@@ -97,108 +97,20 @@ pub fn is_preorder(
     true
 }
 
-// TODO(remove-chainprotocol): these unit tests are built on fake ChainProtocol
-// impls (FakeProtocol / Proto / SmokeProto) with an inspectable `Vec<[u8;32]>`
-// batch, used to exercise the (now-deleted) generic composition layer. With
-// everything monomorphized to EvmProtocol they must be rewritten to drive real
-// EvmProtocol + EvmBatch. Disabled (never-compiled cfg) until that rewrite;
-// see the "remove-chainprotocol" branch report. DO NOT ship this gate.
-#[cfg(any())] // always-false: never compiled until the fake-protocol test rewrite
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::protocol::types::ExecutionOutcome;
+    use alloy_primitives::{Address, Bytes, U256};
 
-    // Tiny stand-in protocol so we can build ExecutedActions without
-    // pulling in the EVM crate.
-    #[derive(Debug, Clone, Copy, Default)]
-    struct PreorderProto;
-
-    #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
-    struct EmptyState;
-
-    impl crate::protocol::capabilities::SettlesOutbound for PreorderProto {
-        fn build_settlement_batch(
-            &self,
-            _calls: &[crate::protocol::ExecutedAction],
-            _dst: crate::protocol::RollupId,
-        ) -> crate::protocol::error::ProtocolResult<crate::batch::EvmBatch> {
-            Err(
-                crate::protocol::error::ProtocolErrorKind::Unsupported("test fake: no outbound settlement")
-                    .into(),
-            )
-        }
-    }
-
-    impl ChainProtocol for PreorderProto {
-        type Address = u64;
-        type Value = u64;
-        type Calldata = Vec<u8>;
-        type Batch = ();
-        type Overlay = EmptyState;
-        type Witness = EmptyState;
-        type Dialect = ();
-
-        fn build_batch(
-            &self,
-            _recorded: &[ExecutedAction],
-            _attribution: &crate::protocol::composer::SourceAttribution<'_>,
-            _dialect: &crate::dialect::ChainDialect,
-            _src: RollupId,
-            _raw: &[u8],
-        ) -> crate::protocol::error::ProtocolResult<crate::batch::EvmBatch> {
-            Ok(())
-        }
-        fn encode_postbatch(&self, (): &crate::batch::EvmBatch) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_load_table(&self, (): &crate::batch::EvmBatch) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_follower_trigger(
-            &self,
-            _: &ExecutedAction,
-            _: RollupId,
-            _: &[u8],
-            (): &crate::dialect::ChainDialect,
-        ) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_address(&self, a: &u64) -> Vec<u8> {
-            a.to_be_bytes().to_vec()
-        }
-        fn decode_address(&self, b: &[u8]) -> crate::protocol::error::ProtocolResult<u64> {
-            b.try_into().map(u64::from_be_bytes).map_err(|_e| {
-                crate::protocol::error::ProtocolErrorKind::InvalidEncoding("addr".into()).into()
-            })
-        }
-        fn encode_value(&self, v: &u64) -> Vec<u8> {
-            v.to_be_bytes().to_vec()
-        }
-        fn decode_value(&self, b: &[u8]) -> crate::protocol::error::ProtocolResult<u64> {
-            b.try_into().map(u64::from_be_bytes).map_err(|_e| {
-                crate::protocol::error::ProtocolErrorKind::InvalidEncoding("value".into()).into()
-            })
-        }
-        fn encode_calldata(&self, d: &Vec<u8>) -> Vec<u8> {
-            d.clone()
-        }
-        fn decode_calldata(&self, b: &[u8]) -> crate::protocol::error::ProtocolResult<Vec<u8>> {
-            Ok(b.to_vec())
-        }
-        fn message_id(&self, m: &crate::protocol::message::Message<'_>) -> [u8; 32] {
-            let _ = m;
-            [0u8; 32]
-        }
-    }
-
-    fn rec(target: RollupId, caller: RollupId) -> ExecutedAction<PreorderProto> {
+    fn rec(target: RollupId, caller: RollupId) -> ExecutedAction {
         ExecutedAction {
-            target_address: 0,
+            target_address: Address::ZERO,
             target_rollup_id: target,
             source_rollup_id: caller,
-            source_address: 0,
-            data: Vec::new(),
-            value: 0,
+            source_address: Address::ZERO,
+            data: Bytes::new(),
+            value: U256::ZERO,
             outcome: ExecutionOutcome::Pending,
             revert_span: None,
             static_meta: None,
@@ -207,8 +119,8 @@ mod tests {
 
     #[test]
     fn empty_slice_is_preorder() {
-        let v: Vec<ExecutedAction<PreorderProto>> = Vec::new();
-        assert!(is_preorder::<PreorderProto>(&v, RollupId(0)));
+        let v: Vec<ExecutedAction> = Vec::new();
+        assert!(is_preorder(&v, RollupId(0)));
     }
 
     #[test]
@@ -218,14 +130,14 @@ mod tests {
             rec(RollupId(2), RollupId(0)),
             rec(RollupId(1), RollupId(0)),
         ];
-        assert!(is_preorder::<PreorderProto>(&v, RollupId(0)));
+        assert!(is_preorder(&v, RollupId(0)));
     }
 
     #[test]
     fn nested_dispatch_after_parent_is_preorder() {
         // root: 0 → 1; nested: 1 → 2 (parent frame 1 already opened earlier)
         let v = vec![rec(RollupId(1), RollupId(0)), rec(RollupId(2), RollupId(1))];
-        assert!(is_preorder::<PreorderProto>(&v, RollupId(0)));
+        assert!(is_preorder(&v, RollupId(0)));
     }
 
     #[test]
@@ -237,6 +149,6 @@ mod tests {
             rec(RollupId(1), RollupId(0)),
             rec(RollupId(3), RollupId(5)),
         ];
-        assert!(!is_preorder::<PreorderProto>(&v, RollupId(0)));
+        assert!(!is_preorder(&v, RollupId(0)));
     }
 }

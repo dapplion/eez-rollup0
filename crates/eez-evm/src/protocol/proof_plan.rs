@@ -404,100 +404,14 @@ where
     }
 }
 
-// TODO(remove-chainprotocol): these unit tests are built on fake ChainProtocol
-// impls (FakeProtocol / Proto / SmokeProto) with an inspectable `Vec<[u8;32]>`
-// batch, used to exercise the (now-deleted) generic composition layer. With
-// everything monomorphized to EvmProtocol they must be rewritten to drive real
-// EvmProtocol + EvmBatch. Disabled (never-compiled cfg) until that rewrite;
-// see the "remove-chainprotocol" branch report. DO NOT ship this gate.
-#[cfg(any())] // always-false: never compiled until the fake-protocol test rewrite
+#[cfg(test)]
 mod tests {
     use super::*;
+    use alloy_primitives::Address;
 
-    /// Stand-in protocol with `u64` addresses — keeps the test
-    /// generic-machinery happy without dragging in EVM types.
-    #[derive(Debug, Clone, Copy, Default)]
-    struct Proto;
+    fn addr(b: u8) -> Address { Address::repeat_byte(b) }
 
-    #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
-    struct Empty;
-
-    impl crate::protocol::capabilities::SettlesOutbound for Proto {
-        fn build_settlement_batch(
-            &self,
-            _calls: &[crate::protocol::ExecutedAction],
-            _dst: crate::protocol::RollupId,
-        ) -> crate::protocol::error::ProtocolResult<crate::batch::EvmBatch> {
-            Err(
-                crate::protocol::error::ProtocolErrorKind::Unsupported("test fake: no outbound settlement")
-                    .into(),
-            )
-        }
-    }
-
-    impl ChainProtocol for Proto {
-        type Address = u64;
-        type Value = u64;
-        type Calldata = Vec<u8>;
-        type Batch = ();
-        type Overlay = Empty;
-        type Witness = Empty;
-        type Dialect = ();
-
-        fn build_batch(
-            &self,
-            _recorded: &[crate::protocol::types::ExecutedAction],
-            _attribution: &crate::protocol::composer::SourceAttribution<'_>,
-            _dialect: &crate::dialect::ChainDialect,
-            _src: RollupId,
-            _raw: &[u8],
-        ) -> crate::protocol::error::ProtocolResult<crate::batch::EvmBatch> {
-            Ok(())
-        }
-        fn encode_postbatch(&self, (): &crate::batch::EvmBatch) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_load_table(&self, (): &crate::batch::EvmBatch) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_follower_trigger(
-            &self,
-            _: &crate::protocol::types::ExecutedAction,
-            _: RollupId,
-            _: &[u8],
-            (): &crate::dialect::ChainDialect,
-        ) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_address(&self, a: &u64) -> Vec<u8> {
-            a.to_be_bytes().to_vec()
-        }
-        fn decode_address(&self, b: &[u8]) -> crate::protocol::error::ProtocolResult<u64> {
-            b.try_into().map(u64::from_be_bytes).map_err(|_e| {
-                crate::protocol::error::ProtocolErrorKind::InvalidEncoding("addr".into()).into()
-            })
-        }
-        fn encode_value(&self, v: &u64) -> Vec<u8> {
-            v.to_be_bytes().to_vec()
-        }
-        fn decode_value(&self, b: &[u8]) -> crate::protocol::error::ProtocolResult<u64> {
-            b.try_into().map(u64::from_be_bytes).map_err(|_e| {
-                crate::protocol::error::ProtocolErrorKind::InvalidEncoding("value".into()).into()
-            })
-        }
-        fn encode_calldata(&self, d: &Vec<u8>) -> Vec<u8> {
-            d.clone()
-        }
-        fn decode_calldata(&self, b: &[u8]) -> crate::protocol::error::ProtocolResult<Vec<u8>> {
-            Ok(b.to_vec())
-        }
-        fn message_id(&self, m: &crate::protocol::message::Message<'_>) -> [u8; 32] {
-            let _ = m;
-            [0u8; 32]
-        }
-    }
-
-    fn single_ps_plan(rollup_id: RollupId, ps: u64, vkey: [u8; 32]) -> ProofPlan<Proto> {
+    fn single_ps_plan(rollup_id: RollupId, ps: Address, vkey: [u8; 32]) -> ProofPlan {
         ProofPlan {
             proof_systems: vec![ps],
             rollup_assignments: vec![RollupProofAssignment {
@@ -512,7 +426,7 @@ mod tests {
 
     #[test]
     fn empty_proof_systems_rejected() {
-        let plan: ProofPlan<Proto> = ProofPlan {
+        let plan: ProofPlan = ProofPlan {
             proof_systems: vec![],
             rollup_assignments: vec![],
             per_rollup_context: vec![],
@@ -527,8 +441,8 @@ mod tests {
 
     #[test]
     fn empty_rollup_assignments_rejected() {
-        let plan: ProofPlan<Proto> = ProofPlan {
-            proof_systems: vec![0xaa],
+        let plan: ProofPlan = ProofPlan {
+            proof_systems: vec![addr(0xaa)],
             rollup_assignments: vec![],
             per_rollup_context: vec![],
             vk_matrix: vec![],
@@ -542,8 +456,8 @@ mod tests {
 
     #[test]
     fn rollup_id_zero_rejected_first_position() {
-        let plan: ProofPlan<Proto> = ProofPlan {
-            proof_systems: vec![0xaa],
+        let plan: ProofPlan = ProofPlan {
+            proof_systems: vec![addr(0xaa)],
             rollup_assignments: vec![RollupProofAssignment {
                 rollup_id: RollupId(0),
                 proof_system_index: vec![0],
@@ -560,8 +474,8 @@ mod tests {
 
     #[test]
     fn empty_proof_system_index_rejected() {
-        let plan: ProofPlan<Proto> = ProofPlan {
-            proof_systems: vec![0xaa],
+        let plan: ProofPlan = ProofPlan {
+            proof_systems: vec![addr(0xaa)],
             rollup_assignments: vec![RollupProofAssignment {
                 rollup_id: RollupId(1),
                 proof_system_index: vec![],
@@ -578,8 +492,8 @@ mod tests {
 
     #[test]
     fn vk_matrix_outer_length_mismatch_caught() {
-        let plan: ProofPlan<Proto> = ProofPlan {
-            proof_systems: vec![0xaa],
+        let plan: ProofPlan = ProofPlan {
+            proof_systems: vec![addr(0xaa)],
             rollup_assignments: vec![RollupProofAssignment {
                 rollup_id: RollupId(1),
                 proof_system_index: vec![0],
@@ -599,7 +513,7 @@ mod tests {
 
     #[test]
     fn single_rollup_single_ps_is_valid() {
-        let plan = single_ps_plan(RollupId(1), 0xaa, [0x42; 32]);
+        let plan = single_ps_plan(RollupId(1), addr(0xaa), [0x42; 32]);
         plan.check_invariants().expect("happy path");
         assert_eq!(plan.rollup_count(), 1);
         assert_eq!(plan.proof_system_count(), 1);
@@ -607,8 +521,8 @@ mod tests {
 
     #[test]
     fn proof_systems_must_be_strictly_increasing() {
-        let mut plan = single_ps_plan(RollupId(1), 0xaa, [0x42; 32]);
-        plan.proof_systems = vec![0xaa, 0xaa];
+        let mut plan = single_ps_plan(RollupId(1), addr(0xaa), [0x42; 32]);
+        plan.proof_systems = vec![addr(0xaa), addr(0xaa)];
         plan.vk_matrix = vec![vec![[0x42; 32]]]; // shape unchanged for the one rollup
         plan.rollup_assignments[0].proof_system_index = vec![0];
         assert!(matches!(
@@ -619,8 +533,8 @@ mod tests {
 
     #[test]
     fn rollup_assignments_must_be_sorted() {
-        let mut plan: ProofPlan<Proto> = ProofPlan {
-            proof_systems: vec![0xaa],
+        let mut plan: ProofPlan = ProofPlan {
+            proof_systems: vec![addr(0xaa)],
             rollup_assignments: vec![
                 RollupProofAssignment {
                     rollup_id: RollupId(2),
@@ -645,8 +559,8 @@ mod tests {
 
     #[test]
     fn proof_system_index_must_be_strictly_increasing() {
-        let plan: ProofPlan<Proto> = ProofPlan {
-            proof_systems: vec![0xaa, 0xbb],
+        let plan: ProofPlan = ProofPlan {
+            proof_systems: vec![addr(0xaa), addr(0xbb)],
             rollup_assignments: vec![RollupProofAssignment {
                 rollup_id: RollupId(1),
                 proof_system_index: vec![1, 0],
@@ -663,8 +577,8 @@ mod tests {
 
     #[test]
     fn proof_system_index_out_of_bounds_caught() {
-        let plan: ProofPlan<Proto> = ProofPlan {
-            proof_systems: vec![0xaa],
+        let plan: ProofPlan = ProofPlan {
+            proof_systems: vec![addr(0xaa)],
             rollup_assignments: vec![RollupProofAssignment {
                 rollup_id: RollupId(1),
                 proof_system_index: vec![5],
@@ -685,8 +599,8 @@ mod tests {
 
     #[test]
     fn vk_matrix_row_width_must_match_local_index_length() {
-        let plan: ProofPlan<Proto> = ProofPlan {
-            proof_systems: vec![0xaa, 0xbb],
+        let plan: ProofPlan = ProofPlan {
+            proof_systems: vec![addr(0xaa), addr(0xbb)],
             rollup_assignments: vec![RollupProofAssignment {
                 rollup_id: RollupId(1),
                 proof_system_index: vec![0, 1],
@@ -707,8 +621,8 @@ mod tests {
 
     #[test]
     fn per_rollup_context_length_must_match() {
-        let plan: ProofPlan<Proto> = ProofPlan {
-            proof_systems: vec![0xaa],
+        let plan: ProofPlan = ProofPlan {
+            proof_systems: vec![addr(0xaa)],
             rollup_assignments: vec![RollupProofAssignment {
                 rollup_id: RollupId(1),
                 proof_system_index: vec![0],

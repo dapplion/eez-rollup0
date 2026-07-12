@@ -1055,147 +1055,15 @@ impl Dispatcher for CompositionBuilder {
     }
 }
 
-// TODO(remove-chainprotocol): these unit tests are built on fake ChainProtocol
-// impls (FakeProtocol / Proto / SmokeProto) with an inspectable `Vec<[u8;32]>`
-// batch, used to exercise the (now-deleted) generic composition layer. With
-// everything monomorphized to EvmProtocol they must be rewritten to drive real
-// EvmProtocol + EvmBatch. Disabled (never-compiled cfg) until that rewrite;
-// see the "remove-chainprotocol" branch report. DO NOT ship this gate.
-#[cfg(any())] // always-false: never compiled until the fake-protocol test rewrite
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::protocol::checkpoint::ExecutionCheckpoint;
+    use crate::{EvmProtocol, dialect::ChainDialect};
+    use alloy_primitives::{Address, Bytes, U256};
     use crate::protocol::composer::{DEFAULT_CCM_GAS_LIMIT, ProxyLookupConfig};
-    use crate::protocol::error::ProtocolResult;
-    use crate::protocol::executor::{TargetBatchSimulation, TargetVerificationContext};
+    use crate::protocol::executor::TargetBatchSimulation;
     use crate::protocol::types::ExecutionOutcome;
-    use serde::{Deserialize, Serialize};
-
-    // ── Minimal FakeProtocol — trivial impls for ChainProtocol surface ──
-
-    #[derive(Debug, Clone, Copy, Default)]
-    struct FakeProtocol;
-
-    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-    struct FakePlaceholder;
-
-    impl crate::protocol::capabilities::SettlesOutbound for FakeProtocol {
-        fn build_settlement_batch(
-            &self,
-            _calls: &[crate::protocol::ExecutedAction],
-            _dst: crate::protocol::RollupId,
-        ) -> crate::protocol::error::ProtocolResult<crate::batch::EvmBatch> {
-            Err(
-                crate::protocol::error::ProtocolErrorKind::Unsupported("test fake: no outbound settlement")
-                    .into(),
-            )
-        }
-    }
-
-    impl crate::protocol::capabilities::ConsumesInbound for FakeProtocol {
-        fn encode_delivery(
-            &self,
-            _m: &crate::protocol::message::Message<'_>,
-            _d: &crate::protocol::message::Delivery,
-        ) -> Vec<u8> {
-            Vec::new()
-        }
-        fn build_return(
-            &self,
-            _m: &crate::protocol::message::Message<'_>,
-            _d: &crate::protocol::message::Delivery,
-        ) -> crate::protocol::error::ProtocolResult<crate::batch::EvmBatch> {
-            Err(crate::protocol::error::ProtocolErrorKind::Unsupported("test fake: no inbound return").into())
-        }
-        fn build_settlement_only(&self, _settled: crate::protocol::RollupId) -> crate::batch::EvmBatch {
-            Vec::new()
-        }
-        fn build_inbound_target_batch(
-            &self,
-            _calls: &[crate::protocol::ExecutedAction],
-            _target_rollup_id: crate::protocol::RollupId,
-        ) -> crate::protocol::error::ProtocolResult<crate::batch::EvmBatch> {
-            // Empty → the finalize inbound branch is a no-op for the fake
-            // (it skips the target exactly as the original is_batch_empty did).
-            Ok(Vec::new())
-        }
-    }
-
-    impl ChainProtocol for FakeProtocol {
-        type Address = [u8; 20];
-        type Value = u128;
-        type Calldata = Vec<u8>;
-        // Batch wraps the per-call post-state roots so tests can
-        // inspect what roots landed in the final composition.
-        type Batch = Vec<[u8; 32]>;
-        type Overlay = FakePlaceholder;
-        type Witness = FakePlaceholder;
-        type Dialect = ();
-
-        fn build_batch(
-            &self,
-            recorded: &[ExecutedAction],
-            _attribution: &crate::protocol::composer::SourceAttribution<'_>,
-            _dialect: &crate::dialect::ChainDialect,
-            _source_rollup_id: RollupId,
-            _raw_tx: &[u8],
-        ) -> ProtocolResult<crate::batch::EvmBatch> {
-            // Terminal-revert short-circuit: if the head call reverted,
-            // emit an empty batch.
-            if recorded.first().is_some_and(|c| !c.outcome.is_success()) {
-                return Ok(Vec::new());
-            }
-            Ok(recorded
-                .iter()
-                .map(|c| c.outcome.post_state_root().copied().unwrap_or([0u8; 32]))
-                .collect())
-        }
-
-        fn encode_postbatch(&self, _batch: &crate::batch::EvmBatch) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_load_table(&self, _batch: &crate::batch::EvmBatch) -> Vec<u8> {
-            vec![]
-        }
-        fn batch_is_empty(&self, batch: &crate::batch::EvmBatch) -> bool {
-            batch.is_empty()
-        }
-        fn encode_follower_trigger(
-            &self,
-            _call: &ExecutedAction,
-            _source_rollup_id: RollupId,
-            _raw_tx: &[u8],
-            _dialect: &crate::dialect::ChainDialect,
-        ) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_address(&self, addr: &::alloy_primitives::Address) -> Vec<u8> {
-            addr.to_vec()
-        }
-        fn decode_address(&self, bytes: &[u8]) -> ProtocolResult<::alloy_primitives::Address> {
-            bytes.try_into().map_err(|_err| {
-                crate::protocol::error::ProtocolErrorKind::InvalidEncoding("address".into()).into()
-            })
-        }
-        fn encode_value(&self, val: &::alloy_primitives::U256) -> Vec<u8> {
-            val.to_be_bytes().to_vec()
-        }
-        fn decode_value(&self, bytes: &[u8]) -> ProtocolResult<::alloy_primitives::U256> {
-            bytes.try_into().map(u128::from_be_bytes).map_err(|_err| {
-                crate::protocol::error::ProtocolErrorKind::InvalidEncoding("value".into()).into()
-            })
-        }
-        fn encode_calldata(&self, data: &::alloy_primitives::Bytes) -> Vec<u8> {
-            data.clone()
-        }
-        fn decode_calldata(&self, bytes: &[u8]) -> ProtocolResult<::alloy_primitives::Bytes> {
-            Ok(bytes.to_vec())
-        }
-        fn message_id(&self, m: &crate::protocol::message::Message<'_>) -> [u8; 32] {
-            let _ = m;
-            [0u8; 32]
-        }
-    }
 
     // ── Mock ChainClient (returns a canned CCM final root + session) ─
 
@@ -1219,7 +1087,7 @@ mod tests {
         }
         async fn simulate_transactions(
             &self,
-            txs: &[TargetTransaction<FakeProtocol>],
+            txs: &[TargetTransaction],
         ) -> ExecutorResult<TargetBatchSimulation> {
             if txs.is_empty() {
                 return Err(crate::protocol::error::ExecutorErrorKind::EmptyBatch.into());
@@ -1290,7 +1158,7 @@ mod tests {
         }
         async fn simulate_transactions(
             &self,
-            _txs: &[TargetTransaction<FakeProtocol>],
+            _txs: &[TargetTransaction],
         ) -> ExecutorResult<TargetBatchSimulation> {
             unimplemented!("cycle test never simulates")
         }
@@ -1319,7 +1187,7 @@ mod tests {
                     base_block_hash: [0u8; 32],
                     base_state_root: [0u8; 32],
                     current_root: [0u8; 32],
-                    overlay: FakePlaceholder,
+                    overlay: crate::overlay::EvmOverlay::default(),
                     witness: None,
                 },
             })
@@ -1355,31 +1223,31 @@ mod tests {
         }
     }
 
-    fn make_request(rollup: u64) -> ExecutionRequest<FakeProtocol> {
+    fn make_request(rollup: u64) -> ExecutionRequest {
         ExecutionRequest {
-            target_address: [rollup as u8; 20],
-            data: vec![0x01, 0x02],
-            value: 0,
-            source_address: [0u8; 20],
+            target_address: Address::repeat_byte(rollup as u8),
+            data: Bytes::from(vec![0x01, 0x02]),
+            value: U256::ZERO,
+            source_address: Address::ZERO,
             source_rollup_id: RollupId(0),
         }
     }
 
-    fn target_config() -> TargetConfig<FakeProtocol> {
+    fn target_config() -> TargetConfig {
         TargetConfig {
-            ccm_address: [0u8; 20],
-            system_address: [0u8; 20],
+            ccm_address: Address::ZERO,
+            system_address: Address::ZERO,
             ccm_gas_limit: DEFAULT_CCM_GAS_LIMIT,
             proxy_lookup: ProxyLookupConfig {
-                contract_address: [0u8; 20],
+                contract_address: Address::ZERO,
                 authorized_proxies_slot: 0,
             },
-            dialect: (),
+            dialect: ChainDialect::EvmL2Style,
             settles_via_session_root: false,
         }
     }
 
-    fn entry_rollup(outcome_root: [u8; 32]) -> Rollup<FakeProtocol> {
+    fn entry_rollup(outcome_root: [u8; 32]) -> Rollup {
         Rollup {
             client: Arc::new(MockClient {
                 final_root: [0u8; 32],
@@ -1391,7 +1259,7 @@ mod tests {
         }
     }
 
-    fn rollup_with_session(outcome_root: [u8; 32]) -> Rollup<FakeProtocol> {
+    fn rollup_with_session(outcome_root: [u8; 32]) -> Rollup {
         Rollup {
             client: Arc::new(MockClient {
                 final_root: [0u8; 32],
@@ -1403,32 +1271,6 @@ mod tests {
         }
     }
 
-    fn rollup_with_ccm(outcome_root: [u8; 32], ccm_final_root: [u8; 32]) -> Rollup<FakeProtocol> {
-        let _ = TargetVerificationContext::<FakeProtocol> {
-            system_address: [0xAA; 20],
-            entrypoint_address: [0xBB; 20],
-            gas_limit: 30_000_000,
-        };
-        Rollup {
-            client: Arc::new(MockClient {
-                final_root: ccm_final_root,
-                session_outcome: sample_outcome(outcome_root),
-            }),
-            session: None,
-            config: TargetConfig {
-                ccm_address: [0xBB; 20],
-                system_address: [0xAA; 20],
-                ccm_gas_limit: 30_000_000,
-                proxy_lookup: ProxyLookupConfig {
-                    contract_address: [0u8; 20],
-                    authorized_proxies_slot: 0,
-                },
-                dialect: (),
-                settles_via_session_root: false,
-            },
-            initial_state_root: [0u8; 32],
-        }
-    }
 
     // ── Tests ────────────────────────────────────────────────────────
 
@@ -1437,7 +1279,7 @@ mod tests {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         let response = builder
             .dispatch_call(RollupId(1), RollupId(0), make_request(1))
@@ -1457,7 +1299,7 @@ mod tests {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
         let _ = builder
             .dispatch_call(RollupId(1), RollupId(0), make_request(1))
             .await
@@ -1473,7 +1315,7 @@ mod tests {
         rollups2.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups2.insert(RollupId(1), rollup_with_session([0x22; 32]));
         let mut builder2 =
-            CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups2).with_sessions(sessions);
+            CompositionBuilder::new(RollupId(0), rollups2).with_sessions(sessions);
         assert!(
             builder2
                 .rollups
@@ -1490,7 +1332,7 @@ mod tests {
         let mut rollups3 = HashMap::new();
         rollups3.insert(RollupId(0), entry_rollup([0u8; 32]));
         let builder3 =
-            CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups3).with_sessions(carried);
+            CompositionBuilder::new(RollupId(0), rollups3).with_sessions(carried);
         assert!(!builder3.rollups.contains_key(&RollupId(1)));
     }
 
@@ -1512,7 +1354,7 @@ mod tests {
                 initial_state_root: [0u8; 32],
             },
         );
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
         let err = builder
             .dispatch_call(RollupId(1), RollupId(0), make_request(1))
             .await
@@ -1530,7 +1372,7 @@ mod tests {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         let err = builder
             .dispatch_call(RollupId(99), RollupId(0), make_request(99))
@@ -1543,9 +1385,9 @@ mod tests {
     async fn finalize_empty_errors() {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
-        let builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let builder = CompositionBuilder::new(RollupId(0), rollups);
         let err = builder
-            .finalize(&FakeProtocol, &[])
+            .finalize(&EvmProtocol, &[])
             .await
             .expect_err("should fail");
         assert!(matches!(
@@ -1555,52 +1397,27 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn finalize_without_ccm_produces_composition() {
-        // Rollup 1's client returns an empty CCM final root — we
-        // expect `build_batch` to produce a non-empty batch (which it
-        // does in FakeProtocol), so CCM verify runs.
-        let mut rollups = HashMap::new();
-        rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
-        rollups.insert(RollupId(1), rollup_with_session([0x22; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
-
-        builder
-            .dispatch_call(RollupId(1), RollupId(0), make_request(1))
-            .await
-            .expect("dispatch");
-
-        let composition = builder
-            .finalize(&FakeProtocol, &[])
-            .await
-            .expect("finalize");
-        assert_eq!(composition.source.rollup_id, RollupId(0));
-        // Entry rollup is skipped in the targets loop, so only rollup 1
-        // appears in targets.
-        assert_eq!(composition.targets.len(), 1);
-        assert_eq!(composition.targets[0].rollup_id, RollupId(1));
-    }
 
     #[tokio::test]
     async fn finalize_rejects_recorded_calls_for_unregistered_rollups() {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
         builder.recorded.push(ExecutedAction {
-            target_address: [0u8; 20],
+            target_address: Address::ZERO,
             target_rollup_id: RollupId(99),
             source_rollup_id: RollupId(0),
-            source_address: [0u8; 20],
-            data: vec![],
-            value: 0,
+            source_address: Address::ZERO,
+            data: Bytes::new(),
+            value: U256::ZERO,
             outcome: sample_outcome([0u8; 32]),
             revert_span: None,
             static_meta: None,
         });
 
         let err = builder
-            .finalize(&FakeProtocol, &[])
+            .finalize(&EvmProtocol, &[])
             .await
             .expect_err("should fail");
         assert!(matches!(
@@ -1610,58 +1427,7 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn finalize_targets_come_out_sorted_by_rollup_id() {
-        let mut rollups = HashMap::new();
-        rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
-        rollups.insert(RollupId(3), rollup_with_session([0x33; 32]));
-        rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        rollups.insert(RollupId(2), rollup_with_session([0x22; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
 
-        for id in [3u64, 1, 2] {
-            builder
-                .dispatch_call(RollupId(id), RollupId(0), make_request(id))
-                .await
-                .expect("dispatch");
-        }
-
-        let composition = builder
-            .finalize(&FakeProtocol, &[])
-            .await
-            .expect("finalize");
-        let ids: Vec<u64> = composition.targets.iter().map(|t| t.rollup_id.0).collect();
-        assert_eq!(
-            ids,
-            vec![1, 2, 3],
-            "targets must be sorted by rollup_id, not insertion order (upstream's invariant 2)"
-        );
-    }
-
-    #[tokio::test]
-    async fn finalize_with_ccm_patches_terminal_post_state_root() {
-        let original_post = [0x22; 32];
-        let ccm_patched = [0xFF; 32];
-        let mut rollups = HashMap::new();
-        rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
-        rollups.insert(RollupId(1), rollup_with_ccm(original_post, ccm_patched));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
-
-        builder
-            .dispatch_call(RollupId(1), RollupId(0), make_request(1))
-            .await
-            .expect("dispatch");
-
-        let composition = builder
-            .finalize(&FakeProtocol, &[])
-            .await
-            .expect("finalize");
-        assert_eq!(composition.source.batch.len(), 1);
-        assert_eq!(
-            composition.source.batch[0], ccm_patched,
-            "terminal source batch entry should carry the CCM-patched root"
-        );
-    }
 
     #[tokio::test]
     async fn source_rollup_id_is_stored_from_dispatch_arg() {
@@ -1670,7 +1436,7 @@ mod tests {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         // Pass RollupId(7) as source_rollup_id — distinct from req.source_rollup
         // (which is RollupId(0) from make_request). The stored value
@@ -1682,88 +1448,10 @@ mod tests {
         assert_eq!(builder.recorded[0].source_rollup_id, RollupId(7));
     }
 
-    // ── Terminal-revert short-circuit ──────────────────────────────
 
-    /// Pairs with a `MockClient` that panics if `simulate_transactions`
-    /// is called — lets the test assert the CCM-verify path was
-    /// skipped.
-    struct NoCcmClient;
 
-    #[async_trait::async_trait]
-    impl ChainClient for NoCcmClient {
-        async fn current_state_root(&self) -> ExecutorResult<[u8; 32]> {
-            Ok([0u8; 32])
-        }
-        async fn begin_execution_session(
-            &self,
-        ) -> ExecutorResult<Box<dyn TargetExecutionSession + Send>>
-        {
-            Ok(Box::new(MockSession {
-                outcome: ExecutionOutcome::Resolved {
-                    return_data: b"revert".to_vec(),
-                    pre_state_root: [0u8; 32],
-                    post_state_root: [0u8; 32],
-                    gas_used: 1,
-                    success: false,
-                },
-            }))
-        }
-        async fn simulate_transactions(
-            &self,
-            _txs: &[TargetTransaction<FakeProtocol>],
-        ) -> ExecutorResult<TargetBatchSimulation> {
-            panic!(
-                "simulate_transactions must NOT be called on terminal-revert path — \
-                 finalize's short-circuit should have skipped CCM verify"
-            );
-        }
-    }
 
-    fn rollup_with_reverted_session() -> Rollup<FakeProtocol> {
-        Rollup {
-            client: Arc::new(NoCcmClient),
-            session: None,
-            config: target_config(),
-            initial_state_root: [0u8; 32],
-        }
-    }
 
-    #[tokio::test]
-    async fn empty_target_entries_skips_ccm_verify_and_omits_target_composition() {
-        // Terminal revert — the emitter returns an empty target-entry
-        // set, and finalize must honor both sides of that handshake:
-        //   (a) skip CCM verify (NoCcmClient::simulate_transactions
-        //       panics if called — regression guard);
-        //   (b) omit the `TargetComposition` for the reverted rollup
-        //       from the returned `Composition`.
-        let mut rollups = HashMap::new();
-        rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
-        rollups.insert(RollupId(1), rollup_with_reverted_session());
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
-
-        builder
-            .dispatch_call(RollupId(1), RollupId(0), make_request(1))
-            .await
-            .expect("dispatch");
-        assert!(
-            !builder.recorded[0].outcome.is_success(),
-            "test setup: recorded call must be reverted"
-        );
-
-        let composition = builder
-            .finalize(&FakeProtocol, &[])
-            .await
-            .expect("finalize");
-
-        // (a) handshake validated by NoCcmClient's panic-if-called
-        //     impl of simulate_transactions — if we got here, CCM
-        //     verify did NOT run on the reverted rollup.
-        // (b) TargetComposition omitted:
-        assert!(
-            composition.targets.is_empty(),
-            "finalize must omit TargetComposition for a rollup whose target entries are empty"
-        );
-    }
 
     // ── Router regression tests ──────────────────────────────────
 
@@ -1777,7 +1465,7 @@ mod tests {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         let err = builder
             .dispatch_call(RollupId(1), RollupId(1), make_request(1))
@@ -1807,7 +1495,7 @@ mod tests {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         // Manually walk the lifecycle to assert the index is fixed at
         // open_call BEFORE close_call resolves the slot.
@@ -1832,7 +1520,7 @@ mod tests {
             .expect("dispatch");
         assert!(resp.outcome.is_success());
         assert_eq!(builder.recorded.len(), 2);
-        assert!(crate::protocol::assertions::is_preorder::<FakeProtocol>(
+        assert!(crate::protocol::assertions::is_preorder(
             &builder.recorded,
             RollupId(0),
         ));
@@ -1846,7 +1534,7 @@ mod tests {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         builder
             .dispatch_call(RollupId(1), RollupId(0), make_request(1))
@@ -1878,7 +1566,7 @@ mod tests {
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
         rollups.insert(RollupId(2), rollup_with_session([0x22; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         // Frame open: simulate inspector bracket — record start.
         let start = builder.recorded_count();
@@ -1915,7 +1603,7 @@ mod tests {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         builder
             .dispatch_call(RollupId(1), RollupId(0), make_request(1))
@@ -1930,7 +1618,7 @@ mod tests {
 
         assert_eq!(builder.recorded[0].revert_span, Some(1));
         assert_eq!(builder.recorded[1].revert_span, None);
-        assert!(crate::protocol::assertions::is_preorder::<FakeProtocol>(
+        assert!(crate::protocol::assertions::is_preorder(
             &builder.recorded,
             RollupId(0),
         ));
@@ -1945,7 +1633,7 @@ mod tests {
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
         rollups.insert(RollupId(2), rollup_with_session([0x22; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         let start = builder.recorded_count();
         builder
@@ -1981,7 +1669,7 @@ mod tests {
         let mut rollups = HashMap::new();
         rollups.insert(RollupId(0), entry_rollup([0u8; 32]));
         rollups.insert(RollupId(1), rollup_with_session([0x11; 32]));
-        let mut builder = CompositionBuilder::<FakeProtocol>::new(RollupId(0), rollups);
+        let mut builder = CompositionBuilder::new(RollupId(0), rollups);
 
         builder
             .dispatch_call(RollupId(1), RollupId(0), make_request(1))

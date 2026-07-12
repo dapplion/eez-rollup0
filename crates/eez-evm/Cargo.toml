@@ -45,8 +45,3 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 hex.workspace = true
 eez-payload-codec.workspace = true
-
-[features]
-# Exposes `eez_evm::protocol::testing::FakeChainClient` for downstream test
-# code (merged from the former eez-protocol crate). Off by default.
-testing = []
