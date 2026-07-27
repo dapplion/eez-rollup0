@@ -21,7 +21,7 @@ use reth_ethereum_engine_primitives::EthEngineTypes;
 use reth_primitives_traits::SealedHeader;
 use reth_storage_api::{BlockIdReader, HeaderProvider};
 use thiserror::Error;
-use tracing::{Level, event};
+use tracing::{debug, info, warn};
 
 /// Keepalive cadence: re-publish the current forkchoice state so reth's
 /// engine view does not drift during quiet periods.
@@ -97,9 +97,7 @@ where
             tokio::select! {
                 _ = poll.tick() => {
                     if let Err(err) = self.advance().await {
-                        event!(
-                            name: "eez.node.follower.advance.failed",
-                            Level::WARN,
+                        warn!(
                             error = %err,
                             "sequencer unsafe-head advance failed; will retry",
                         );
@@ -107,9 +105,7 @@ where
                 }
                 _ = fcu_interval.tick() => {
                     if let Err(err) = self.committer.refresh_forkchoice().await {
-                        event!(
-                            name: "eez.node.follower.fcu_refresh.failed",
-                            Level::WARN,
+                        warn!(
                             error = %err,
                             "forkchoice refresh failed",
                         );
@@ -126,11 +122,7 @@ where
             .await
             .map_err(|e| FollowerError::Rpc(e.to_string()))?
         else {
-            event!(
-                name: "eez.node.follower.block.not_yet_produced",
-                Level::DEBUG,
-                "sequencer reports no latest block yet",
-            );
+            debug!("sequencer reports no latest block yet",);
             return Ok(());
         };
 
@@ -143,9 +135,7 @@ where
         // Reject candidates whose ancestry provably conflicts with the
         // L1-derived safe anchor before they reach the engine.
         if check_extends_safe(&self.local, &block.header.inner, hash)? == SafeCompat::Conflicts {
-            event!(
-                name: "eez.node.follower.head.conflicts_safe",
-                Level::WARN,
+            warn!(
                 block.number = number,
                 block.hash = %hash,
                 "sequencer head does not descend from the L1-derived safe block; skipping",
@@ -157,9 +147,7 @@ where
         match self.committer.advance_unsafe_head(header).await {
             Ok(ForkchoiceOutcome::Valid) => {
                 self.last_head = Some(hash);
-                event!(
-                    name: "eez.node.follower.head.advanced",
-                    Level::INFO,
+                info!(
                     block.number = number,
                     block.hash = %hash,
                     "follower advanced unsafe head to sequencer block",
@@ -167,9 +155,7 @@ where
                 Ok(())
             }
             Ok(ForkchoiceOutcome::Syncing) => {
-                event!(
-                    name: "eez.node.follower.head.syncing",
-                    Level::INFO,
+                info!(
                     block.number = number,
                     block.hash = %hash,
                     "reth accepted sequencer head as a sync target",
@@ -177,9 +163,7 @@ where
                 Ok(())
             }
             Ok(ForkchoiceOutcome::InvalidState) => {
-                event!(
-                    name: "eez.node.follower.head.inconsistent",
-                    Level::WARN,
+                warn!(
                     block.number = number,
                     block.hash = %hash,
                     "sequencer head is incompatible with current L1-derived anchors; dropping unsafe head",

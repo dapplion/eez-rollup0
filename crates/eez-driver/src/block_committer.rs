@@ -28,7 +28,7 @@ use reth_payload_primitives::{BuiltPayload, ExecutionPayload, PayloadKind, Paylo
 use reth_primitives_traits::{HeaderTy, NodePrimitives, SealedHeader, SealedHeaderFor};
 use reth_storage_api::{BlockIdReader, BlockReader};
 use tokio::sync::{mpsc, oneshot};
-use tracing::{Level, event};
+use tracing::warn;
 
 use crate::error::{DriverError, DriverResult};
 
@@ -592,9 +592,7 @@ where
             Err(BeaconForkChoiceUpdateError::ForkchoiceUpdateError(
                 ForkchoiceUpdateError::InvalidState,
             )) if state.head_block_hash != state.safe_block_hash => {
-                event!(
-                    name: "eez.committer.unsafe_head.demoted",
-                    Level::WARN,
+                warn!(
                     head = %state.head_block_hash,
                     safe = %state.safe_block_hash,
                     "engine rejected forkchoice as inconsistent; demoting unsafe head to the safe anchor",

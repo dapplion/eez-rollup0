@@ -10,7 +10,7 @@
 use async_trait::async_trait;
 use eez_driver::{L1HeadInfo, L1HeadSource};
 use tokio::sync::broadcast;
-use tracing::{Level, event};
+use tracing::warn;
 
 use crate::l1_watcher::{L1Event, L1Watcher};
 
@@ -55,12 +55,7 @@ impl L1HeadSource for L1HeadStream {
                 }
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                    event!(
-                        name: "eez.l1_head_stream.lagged",
-                        Level::WARN,
-                        skipped,
-                        "L1 event stream lagged; resync on next NewHead",
-                    );
+                    warn!(skipped, "L1 event stream lagged; resync on next NewHead",);
                 }
                 Err(broadcast::error::RecvError::Closed) => return None,
             }

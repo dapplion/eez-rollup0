@@ -26,7 +26,7 @@ use reth_revm::database::StateProviderDatabase;
 use reth_storage_api::{BlockReader, ReceiptProvider, TransactionsProvider};
 use revm::database::State;
 use tokio::sync::broadcast;
-use tracing::{Level, event};
+use tracing::{debug, error, info, warn};
 
 use crate::error::{DeriverError, DeriverResult};
 
@@ -195,9 +195,7 @@ where
                 .inner
                 .l1_head
                 .retreat_on_l1_reorg(tail.l1_block.saturating_sub(1));
-            event!(
-                name: "eez.deriver.l1.reorg.retreated",
-                Level::WARN,
+            warn!(
                 l1_block = tail.l1_block,
                 indexed_hash = %tail.l1_block_hash,
                 canonical_hash = ?canonical,
@@ -231,9 +229,7 @@ where
             .await
             .map_err(DeriverError::l1_scan)?;
         let to_l1_block = chunks.to_block();
-        event!(
-            name: "eez.deriver.catch_up.start",
-            Level::INFO,
+        info!(
             local_head,
             from_l1_block,
             to_l1_block,
@@ -242,9 +238,7 @@ where
         );
 
         if chunks.is_empty() {
-            event!(
-                name: "eez.deriver.catch_up.noop",
-                Level::DEBUG,
+            debug!(
                 cursor = cumulative_start,
                 "scan completed without replaying any blocks",
             );
@@ -266,18 +260,14 @@ where
         }
 
         if total_replayed > 0 {
-            event!(
-                name: "eez.deriver.catch_up.done",
-                Level::INFO,
+            info!(
                 local_head,
                 replayed = total_replayed,
                 cursor = cumulative_l2,
                 "catch-up replay complete",
             );
         } else {
-            event!(
-                name: "eez.deriver.catch_up.noop",
-                Level::DEBUG,
+            debug!(
                 cursor = cumulative_l2,
                 "scan completed without replaying any blocks",
             );
@@ -301,9 +291,7 @@ where
             // cursor advance, no replay, no state check; the composer's
             // next slot re-attempts over the same range.
             if batch.settled_count == 0 {
-                event!(
-                    name: "eez.deriver.catch_up.batch.unsettled",
-                    Level::DEBUG,
+                debug!(
                     l1_block_number = batch.l1_block_number,
                     tx_hash = %batch.tx_hash,
                     "catch_up: postBatch's L1 block has no L2ExecutionPerformed for our rollup; skipping (re-attempt expected)",
@@ -327,9 +315,7 @@ where
             if let Some(claimed_current) = batch.claimed_current_state {
                 let local_root = self.l2_state_root_at(*cumulative_l2)?;
                 if local_root != claimed_current {
-                    event!(
-                        name: "eez.deriver.catch_up.cursor.misaligned",
-                        Level::ERROR,
+                    error!(
                         l1_block_number = batch.l1_block_number,
                         tx_hash = %batch.tx_hash,
                         cumulative_l2 = *cumulative_l2,
@@ -420,9 +406,7 @@ where
             .l2_provider
             .best_block_number()
             .map_err(DeriverError::l2_provider)?;
-        event!(
-            name: "eez.deriver.execute_block.start",
-            Level::DEBUG,
+        debug!(
             parent_block_number,
             local_best,
             tx_count = raw_txs.len(),
@@ -434,9 +418,7 @@ where
             .l2_provider
             .sealed_header(parent_block_number)
             .map_err(|e| {
-                event!(
-                    name: "eez.deriver.execute_block.parent_lookup_failed",
-                    Level::ERROR,
+                error!(
                     parent_block_number,
                     local_best,
                     error = %e,
@@ -445,9 +427,7 @@ where
                 DeriverError::l2_provider(e)
             })?
             .ok_or_else(|| {
-                event!(
-                    name: "eez.deriver.execute_block.parent_missing",
-                    Level::ERROR,
+                error!(
                     parent_block_number,
                     local_best,
                     "sealed_header() returned None — parent header is not in canonical chain",
@@ -470,9 +450,7 @@ where
                 // reth has the *header* for this block (sealed_header
                 // succeeded above) but refuses to give us its state.
                 // Capture as much context as possible.
-                event!(
-                    name: "eez.deriver.execute_block.no_state",
-                    Level::ERROR,
+                error!(
                     parent_block_number,
                     parent_hash = %parent_hash,
                     local_best,
@@ -590,28 +568,19 @@ where
         // indexed, and no Reorg event for it will ever arrive. Reorg-aware
         // catch_up handles both.
         if let Err(err) = self.catch_up().await {
-            event!(
-                name: "eez.deriver.resync.failed",
-                Level::ERROR,
+            error!(
                 error = %err,
                 "post-subscribe resync failed; deriver may have a gap",
             );
         }
 
-        event!(
-            name: "eez.deriver.started",
-            Level::INFO,
-            cursor = self.cursor(),
-            "deriver loop started",
-        );
+        info!(cursor = self.cursor(), "deriver loop started",);
         loop {
             match rx.recv().await {
                 Ok(event) => {
                     if let Err(err) = self.handle_event(event).await {
                         if err.is_committer_closed() {
-                            event!(
-                                name: "eez.deriver.committer.closed",
-                                Level::ERROR,
+                            error!(
                                 error = %err,
                                 "block committer gone; deriver exiting",
                             );
@@ -620,9 +589,7 @@ where
                         // A dropped event leaves `last_indexed_l2` behind
                         // L1, so later batches replay at the wrong heights —
                         // re-anchor from L1 first.
-                        event!(
-                            name: "eez.deriver.event.failed",
-                            Level::WARN,
+                        warn!(
                             error = %err,
                             "deriver failed to handle event; resyncing from L1",
                         );
@@ -632,22 +599,13 @@ where
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                    event!(
-                        name: "eez.deriver.l1_events.lagged",
-                        Level::WARN,
-                        skipped,
-                        "L1 event stream lagged; resyncing from L1",
-                    );
+                    warn!(skipped, "L1 event stream lagged; resyncing from L1",);
                     if !self.try_recover().await {
                         return;
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => {
-                    event!(
-                        name: "eez.deriver.l1_events.closed",
-                        Level::ERROR,
-                        "L1 event stream closed; deriver exiting",
-                    );
+                    error!("L1 event stream closed; deriver exiting",);
                     return;
                 }
             }
@@ -660,27 +618,21 @@ where
     async fn try_recover(&self) -> bool {
         match self.catch_up().await {
             Ok(()) => {
-                event!(
-                    name: "eez.deriver.resync.recovered",
-                    Level::INFO,
+                info!(
                     cursor = self.cursor(),
                     "resync complete; cursor re-anchored to L1",
                 );
                 true
             }
             Err(err) if err.is_committer_closed() => {
-                event!(
-                    name: "eez.deriver.committer.closed",
-                    Level::ERROR,
+                error!(
                     error = %err,
                     "block committer gone; deriver exiting",
                 );
                 false
             }
             Err(err) => {
-                event!(
-                    name: "eez.deriver.resync.failed",
-                    Level::ERROR,
+                error!(
                     error = %err,
                     "resync failed; will retry after the next L1 event",
                 );
@@ -764,9 +716,7 @@ where
         // Dedup by tx_hash — already-indexed = already processed by
         // catch_up; this is a stale live event.
         if self.inner.l1_head.contains_l1_tx(&tx_hash) {
-            event!(
-                name: "eez.deriver.batch_posted.skipped",
-                Level::DEBUG,
+            debug!(
                 l1_block_number,
                 tx_hash = %tx_hash,
                 "live event for an already-indexed batch; skipping",
@@ -781,9 +731,7 @@ where
         // deriver would replay the unsettled range, reorg L2, then fail
         // `check_claimed_state` as a spurious divergence.
         if settled_count == 0 {
-            event!(
-                name: "eez.deriver.batch.unsettled",
-                Level::INFO,
+            info!(
                 l1_block_number,
                 tx_hash = %tx_hash,
                 submitter = %submitter,
@@ -792,9 +740,7 @@ where
             return Ok(());
         }
 
-        event!(
-            name: "eez.deriver.batch_posted.entered",
-            Level::INFO,
+        info!(
             l1_block_number,
             tx_hash = %tx_hash,
             state_applied,
@@ -802,9 +748,7 @@ where
         );
         // Acquire lock to prevent sequencing during multi-block derivation
         let _guard = self.inner.committer.begin_reconcile().await;
-        event!(
-            name: "eez.deriver.batch_posted.lock_acquired",
-            Level::INFO,
+        info!(
             l1_block_number,
             tx_hash = %tx_hash,
             state_applied,
@@ -819,9 +763,7 @@ where
         // reports `state_applied=false`. The `settled_count` gate above
         // already confirmed something settled, so we still process.
         if !state_applied {
-            event!(
-                name: "eez.deriver.batch.deferred_path",
-                Level::INFO,
+            info!(
                 l1_block_number,
                 tx_hash = %tx_hash,
                 submitter = %submitter,
@@ -842,9 +784,7 @@ where
         if let Some(claimed_current) = claimed_current_state {
             let local_root = self.l2_state_root_at(last_indexed_l2)?;
             if local_root != claimed_current {
-                event!(
-                    name: "eez.deriver.cursor.misaligned",
-                    Level::ERROR,
+                error!(
                     l1_block_number,
                     tx_hash = %tx_hash,
                     last_indexed_l2,
@@ -869,9 +809,7 @@ where
                 settled_count,
             )
             .await?;
-        event!(
-            name: "eez.deriver.reconcile.done",
-            Level::DEBUG,
+        debug!(
             l1_block_number,
             tx_hash = %tx_hash,
             from_block,
@@ -911,9 +849,7 @@ where
             last_l2_block: to_block,
         });
 
-        event!(
-            name: "eez.deriver.safe.advanced",
-            Level::INFO,
+        info!(
             from_block,
             to_block,
             l1_block_number,
@@ -942,9 +878,7 @@ where
             .l1_head
             .retreat_on_l1_reorg(common_ancestor_number);
         if new_cursor >= old_cursor {
-            event!(
-                name: "eez.deriver.l1.reorg.noop",
-                Level::WARN,
+            warn!(
                 common_ancestor_number,
                 old_head_hash = %old_head_hash,
                 new_head_number,
@@ -957,9 +891,7 @@ where
 
         let new_safe_hash = self.retreat_l2_to_cursor(new_cursor).await?;
 
-        event!(
-            name: "eez.deriver.l1.reorg.retreated",
-            Level::WARN,
+        warn!(
             common_ancestor_number,
             old_head_hash = %old_head_hash,
             new_head_number,
@@ -1018,9 +950,7 @@ where
             .advance_safe_finalized(safe_header, finalized_hash)
             .await?;
         self.inner.l1_head.set_finalized_l2(bounded);
-        event!(
-            name: "eez.deriver.finalized.advanced",
-            Level::INFO,
+        info!(
             l1_finalized_block,
             l2_finalized = bounded,
             "advanced L2 finalized head from L1 finality",
@@ -1079,9 +1009,7 @@ where
         //   in the payload directly (value-bearing batches).
         // - empty: fall back to the on-chain `batch.entries[]` (L1
         //   entries) — for value-free calls L1 and L2 shapes coincide.
-        event!(
-            name: "eez.deriver.reconcile.start",
-            Level::INFO,
+        info!(
             l1_block_number,
             tx_hash = %tx_hash,
             from_block,
@@ -1123,9 +1051,7 @@ where
                                     "decode postBatch({tx_hash}): {e}"
                                 ))
                             })?;
-                    event!(
-                        name: "eez.deriver.reconcile.fallback_entries",
-                        Level::INFO,
+                    info!(
                         tx_hash = %tx_hash,
                         entries = call.batch.entries.len(),
                         "decoding scanned on-chain postBatch entries (codec v1 fallback)",
@@ -1159,9 +1085,7 @@ where
                 let applied_outbound = applied.min(outbound.len());
                 let consumed_inbound = applied - applied_outbound;
                 if outbound.len() > applied_outbound || inbound.len() > consumed_inbound {
-                    event!(
-                        name: "eez.deriver.reconcile.partial_consumption",
-                        Level::WARN,
+                    warn!(
                         tx_hash = %tx_hash,
                         outbound = outbound.len(),
                         inbound = inbound.len(),
@@ -1229,9 +1153,7 @@ where
                 for t in &decoded.transactions[sync_user_start + outbound_paired.len()..] {
                     full.push(t.clone());
                 }
-                event!(
-                    name: "eez.deriver.reconcile.sync_block_built",
-                    Level::INFO,
+                info!(
                     tx_hash = %tx_hash,
                     outbound = outbound_paired.len(),
                     inbound = inbound.len(),
@@ -1271,9 +1193,7 @@ where
                 local_block_matches(&self.inner.l2_provider, l2_block, &block_txs)?
             };
             let should_replay = stale_boundary || replayed > 0 || !matched;
-            event!(
-                name: "eez.deriver.reconcile.block",
-                Level::DEBUG,
+            debug!(
                 l1_block_number,
                 tx_hash = %tx_hash,
                 l2_block,
@@ -1399,9 +1319,7 @@ where
                 })?
                 .state_root();
             if local_pre != claimed_curr {
-                event!(
-                    name: "eez.deriver.state.diverged_pre",
-                    Level::ERROR,
+                error!(
                     l1_block_number,
                     tx_hash = %tx_hash,
                     pre_block = pre,
@@ -1423,9 +1341,7 @@ where
                 })?
                 .state_root();
             if local_post != claimed_new {
-                event!(
-                    name: "eez.deriver.state.diverged_post",
-                    Level::ERROR,
+                error!(
                     l1_block_number,
                     tx_hash = %tx_hash,
                     to_block,

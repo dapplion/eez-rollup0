@@ -23,7 +23,7 @@ use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::{Provider, ProviderBuilder};
 use tokio::sync::broadcast;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
-use tracing::{Level, event};
+use tracing::{info, warn};
 use url::Url;
 
 use crate::error::{L1Error, L1Result};
@@ -244,9 +244,7 @@ impl L1Watcher {
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut tick_count: u64 = 0;
 
-        event!(
-            name: "eez.l1_watcher.started",
-            Level::INFO,
+        info!(
             eez = %self.inner.config.eez,
             poll_interval_secs = POLL_INTERVAL.as_secs(),
             reorg_max_depth = self.inner.config.reorg_max_depth,
@@ -257,9 +255,7 @@ impl L1Watcher {
             ticker.tick().await;
             tick_count += 1;
             if let Err(err) = self.poll_cycle(&provider, &mut state, tick_count).await {
-                event!(
-                    name: "eez.l1_watcher.poll.failed",
-                    Level::WARN,
+                warn!(
                     error = %err,
                     tick = tick_count,
                     "L1 poll cycle failed; will retry next tick",
@@ -282,9 +278,7 @@ impl L1Watcher {
         let latest_number = latest.number;
         let latest_hash = latest.hash;
         let latest_parent = latest.parent_hash;
-        event!(
-            name: "eez.l1_watcher.poll.tick",
-            Level::INFO,
+        info!(
             tick = tick_count,
             latest_number,
             tip = ?state.tip().map(|(n, _)| n),
@@ -294,12 +288,9 @@ impl L1Watcher {
         match state.tip() {
             // First poll — seed the ring with the latest, emit NewHead.
             None => {
-                event!(
-                    name: "eez.l1_watcher.poll.seed",
-                    Level::INFO,
+                info!(
                     tick = tick_count,
-                    latest_number,
-                    "first poll: seeding canonical ring at latest L1 block",
+                    latest_number, "first poll: seeding canonical ring at latest L1 block",
                 );
                 state.push_canonical(latest_number, latest_hash);
                 self.emit(L1Event::NewHead {
@@ -353,9 +344,7 @@ impl L1Watcher {
                                 walked: state.reorg_max_depth,
                                 max: state.reorg_max_depth,
                             })?;
-                        event!(
-                            name: "eez.l1_watcher.poll.catchup_reorg",
-                            Level::WARN,
+                        warn!(
                             tick = tick_count,
                             old_tip_number,
                             old_tip_hash = %old_tip_hash,
@@ -415,9 +404,7 @@ impl L1Watcher {
                     } else {
                         fetch_block_by_tag(provider, BlockNumberOrTag::Number(chunk_to)).await?
                     };
-                    event!(
-                        name: "eez.l1_watcher.poll.catchup",
-                        Level::INFO,
+                    info!(
                         tick = tick_count,
                         old_tip_number,
                         scan_from,
@@ -440,9 +427,7 @@ impl L1Watcher {
                     // INFO, not WARN: fires once per chunk during
                     // routine catch-up progress; the reorg reseed
                     // below keeps its WARN.
-                    event!(
-                        name: "eez.l1_watcher.ring.rewind",
-                        Level::INFO,
+                    info!(
                         tick = tick_count,
                         old_tip_number,
                         old_tip_hash = %old_tip_hash,
@@ -493,9 +478,7 @@ impl L1Watcher {
                         new_head_number: latest_number,
                         new_head_hash: latest_hash,
                     });
-                    event!(
-                        name: "eez.l1_watcher.ring.rewind",
-                        Level::WARN,
+                    warn!(
                         tick = tick_count,
                         old_tip_number,
                         old_tip_hash = %old_tip_hash,
@@ -580,13 +563,7 @@ impl L1Watcher {
         from: u64,
         to: u64,
     ) -> L1Result<()> {
-        event!(
-            name: "eez.l1_watcher.scan_batch_posted",
-            Level::INFO,
-            from,
-            to,
-            "scanning L1 range for BatchPosted logs",
-        );
+        info!(from, to, "scanning L1 range for BatchPosted logs",);
         let scanned = crate::scan::scan_batch_logs_range(
             provider,
             self.inner.config.eez,
@@ -601,9 +578,7 @@ impl L1Watcher {
 
     fn emit_scanned_batches(&self, from: u64, to: u64, scanned: Vec<ScannedBatch>) {
         if !scanned.is_empty() {
-            event!(
-                name: "eez.l1_watcher.scan_batch_posted.found",
-                Level::INFO,
+            info!(
                 from,
                 to,
                 count = scanned.len(),

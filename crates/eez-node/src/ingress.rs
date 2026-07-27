@@ -32,7 +32,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
 use tokio::net::TcpListener;
-use tracing::{Level, event};
+use tracing::{debug, info, warn};
 
 /// Outcome of the admission gate.
 #[derive(Debug)]
@@ -101,9 +101,7 @@ pub async fn gate_and_hold(
             err.expected, err.on_chain
         ));
     }
-    event!(
-        name: "eez.ingress.cross_chain.push",
-        Level::INFO,
+    info!(
         tx_hash = %hash,
         sender = %sender,
         nonce,
@@ -141,9 +139,7 @@ pub async fn run_cross_chain_front(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
-    event!(
-        name: "eez.xchain_front.listening",
-        Level::INFO,
+    info!(
         %port,
         %upstream_rpc_url,
         direction = ?direction,
@@ -160,7 +156,7 @@ pub async fn run_cross_chain_front(
         let (stream, _peer) = match listener.accept().await {
             Ok(v) => v,
             Err(e) => {
-                event!(name: "eez.xchain_front.accept_failed", Level::WARN, error = %e, "accept failed");
+                warn!(error = %e, "accept failed");
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
@@ -175,7 +171,7 @@ pub async fn run_cross_chain_front(
                 .await
                 && !e.is_incomplete_message()
             {
-                event!(name: "eez.xchain_front.conn_error", Level::DEBUG, error = %e, "connection error");
+                debug!(error = %e, "connection error");
             }
         });
     }
@@ -214,7 +210,7 @@ async fn handle(
     let body_bytes = match req.collect().await {
         Ok(c) => c.to_bytes(),
         Err(e) => {
-            event!(name: "eez.xchain_front.body_read_failed", Level::DEBUG, error = %e, "read body failed");
+            debug!(error = %e, "read body failed");
             return Ok(forward(&ctx, Vec::new()).await);
         }
     };
@@ -276,9 +272,7 @@ async fn intercept_send_raw(
     {
         Admission::Held(hash) => serde_json::json!({ "jsonrpc": "2.0", "result": hash, "id": id }),
         Admission::Rejected(msg) => {
-            event!(
-                name: "eez.xchain_front.rejected",
-                Level::WARN,
+            warn!(
                 reason = %msg,
                 direction = ?ctx.direction,
                 "cross-chain tx rejected at front",
@@ -310,7 +304,7 @@ async fn forward(ctx: &Ctx, body: Vec<u8>) -> Response<Full<HyperBytes>> {
                 .expect("valid response")
         }
         Err(e) => {
-            event!(name: "eez.xchain_front.upstream_error", Level::WARN, error = %e, "upstream error");
+            warn!(error = %e, "upstream error");
             Response::builder()
                 .status(StatusCode::BAD_GATEWAY)
                 .body(Full::new(HyperBytes::from(format!("upstream error: {e}"))))

@@ -227,7 +227,6 @@ impl CompositionBuilder {
     #[must_use]
     pub fn new(entry_rollup_id: RollupId, rollups: HashMap<RollupId, Rollup>) -> Self {
         tracing::debug!(
-            name: "composer.builder.constructed",
             %entry_rollup_id,
             rollup_count = rollups.len(),
             "composition builder constructed"
@@ -258,7 +257,6 @@ impl CompositionBuilder {
             match self.rollups.get_mut(&id) {
                 Some(rollup) => rollup.session = Some(session),
                 None => tracing::warn!(
-                    name: "composer.builder.session_dropped",
                     rollup_id = %id,
                     "seeded session for an unregistered rollup — dropped",
                 ),
@@ -373,7 +371,7 @@ impl CompositionBuilder {
     /// Surfaces any [`ExecutorError`] from CCM verification.
     #[tracing::instrument(level = "debug", name = "finalize", skip_all, err)]
     pub async fn finalize(mut self, raw_tx: &[u8]) -> CompositionResult<Composition> {
-        tracing::debug!(name: "composer.finalize.start", "composition finalize started");
+        tracing::debug!("composition finalize started");
 
         if self.recorded.is_empty() || self.rollups.is_empty() {
             return Err(ProtocolErrorKind::EmptyCalls.into());
@@ -490,7 +488,6 @@ impl CompositionBuilder {
                     *post_state_root = root;
                 }
                 tracing::debug!(
-                    name: "composer.zk_poster_l1_postbatch",
                     %rollup_id,
                     l1_root = ?root,
                     entries = group_calls.len(),
@@ -547,7 +544,6 @@ impl CompositionBuilder {
                                 ),
                             })?;
                         tracing::debug!(
-                            name: "composer.inbound_sidecar",
                             %rollup_id,
                             delivery_root = ?root,
                             entries = group_calls.len(),
@@ -587,7 +583,6 @@ impl CompositionBuilder {
                         ),
                     })?;
                 tracing::debug!(
-                    name: "composer.session_root_settle",
                     %rollup_id,
                     session_root = ?root,
                     entries = group_calls.len(),
@@ -635,7 +630,6 @@ impl CompositionBuilder {
             }
 
             tracing::debug!(
-                name: "composer.ccm_verify",
                 %rollup_id,
                 final_root = ?sim.final_state_root,
                 per_tx = sim.per_tx_roots.len(),
@@ -697,7 +691,6 @@ impl CompositionBuilder {
         }
 
         tracing::debug!(
-            name: "composer.finalize.complete",
             target_count = target_compositions.len(),
             "composition finalize complete"
         );
@@ -792,7 +785,6 @@ impl CompositionBuilder {
         self.close_call(idx, response.outcome.clone(), None);
 
         tracing::debug!(
-            name: "composer.dispatch_call",
             %target_rollup_id,
             %source_rollup_id,
             success = response.outcome.is_success(),
@@ -946,7 +938,6 @@ impl CompositionBuilder {
             }
         }
         tracing::debug!(
-            name: "composer.annotate_revert_span",
             idx,
             span,
             "annotated revert span and queued session rollback"

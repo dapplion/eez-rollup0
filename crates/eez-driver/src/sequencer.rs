@@ -37,7 +37,7 @@ use reth_primitives_traits::{
     AlloyBlockHeader, HeaderTy, NodePrimitives, SealedHeader, SealedHeaderFor,
 };
 use reth_storage_api::{BlockIdReader, BlockReader};
-use tracing::{Level, event};
+use tracing::{debug, error, info, warn};
 
 use tokio::sync::mpsc;
 
@@ -65,9 +65,7 @@ pub const DEFAULT_MAX_SPECULATIVE_DEPTH: u64 = 64;
 /// backfill loop or the whole trigger) and the next trigger rebuilds
 /// from the fresh head. `phase` names the commit site for attribution.
 fn log_stale_parent(phase: &str) {
-    event!(
-        name: "eez.sequencer.stale_parent",
-        Level::DEBUG,
+    debug!(
         phase,
         "deriver advanced the chain under this commit; bailing — next trigger rebuilds from fresh head",
     );
@@ -329,17 +327,13 @@ where
             tokio::select! {
                 maybe_event = self.schedule_rx.recv() => {
                     let Some(event) = maybe_event else {
-                        event!(
-                            name: "eez.sequencer.schedule_rx.closed",
-                            Level::ERROR,
+                        error!(
                             "schedule channel closed; sequencer task exiting",
                         );
                         break;
                     };
                     if let Err(err) = self.advance(event).await {
-                        event!(
-                            name: "eez.sequencer.advance.failed",
-                            Level::ERROR,
+                        error!(
                             error = %err,
                             "advance failed: {{error}}",
                         );
@@ -347,9 +341,7 @@ where
                 }
                 _ = fcu_interval.tick() => {
                     if let Err(err) = self.committer.refresh_forkchoice().await {
-                        event!(
-                            name: "eez.sequencer.fcu.failed",
-                            Level::WARN,
+                        warn!(
                             error = %err,
                             "forkchoice refresh failed: {{error}}",
                         );
@@ -410,9 +402,7 @@ where
         }
 
         if produced == crate::MAX_BLOCKS_PER_CATCHUP {
-            event!(
-                name: "eez.sequencer.backfill.yield",
-                Level::INFO,
+            info!(
                 target_timestamp = target_wall,
                 last_block_timestamp = self.committer.last_header().timestamp(),
                 "hit per-trigger block cap; continuing catch-up on next tick",
@@ -489,9 +479,7 @@ where
             crate::MAX_BLOCKS_PER_CATCHUP,
         );
 
-        event!(
-            name: "eez.sequencer.sync_slot.composition",
-            Level::INFO,
+        info!(
             head,
             sync_slot_block_height,
             sync_slot_timestamp,
@@ -595,9 +583,7 @@ where
                     // Equal on-grid; a mismatch means off-grid drift. Stamp
                     // the parent-derived (re-derivable) value so the deriver
                     // can still reproduce the block.
-                    event!(
-                        name: "eez.sequencer.sync_slot.timestamp_mismatch",
-                        Level::WARN,
+                    warn!(
                         expected = expected_sync_ts,
                         sync_slot_timestamp,
                         head = last_header.number(),
@@ -612,9 +598,7 @@ where
                 // to below — so an off-grid trigger already past its pin defers
                 // instead of composing a bundle that can't make its slot.
                 let prebuilt = if self.sync_block_misses_l1_slot(expected_sync_ts) {
-                    event!(
-                        name: "eez.sequencer.sync_slot.deferred_late",
-                        Level::WARN,
+                    warn!(
                         sync_slot_block_height,
                         sync_slot_timestamp,
                         l1_head,
@@ -671,9 +655,7 @@ where
         let confirmed = limit.source.confirmed_head();
         let speculative_depth = head_number.saturating_sub(confirmed);
         if speculative_depth >= limit.max_depth {
-            event!(
-                name: "eez.sequencer.speculative.paused",
-                Level::DEBUG,
+            debug!(
                 head_number,
                 confirmed,
                 speculative_depth,
@@ -717,9 +699,7 @@ where
             .commit_derived(built.payload, built.header, true)
             .await?;
 
-        event!(
-            name: "eez.sequencer.block.produced",
-            Level::INFO,
+        info!(
             slot.kind = %kind,
             block.number = block_number,
             block.hash = %block_hash,
@@ -730,9 +710,7 @@ where
         if let Some(emitter) = self.batch_emitter.as_mut() {
             if let Some(candidate) = emitter.on_block_committed(block_number) {
                 if let Err(err) = emitter.tx.send(candidate).await {
-                    event!(
-                        name: "eez.sequencer.batch_candidate.send_failed",
-                        Level::ERROR,
+                    error!(
                         rollup_id = candidate.rollup_id,
                         to_block = candidate.to_block,
                         error = %err,
@@ -762,9 +740,7 @@ where
         let block_number = outcome.header.number();
         let block_hash = outcome.header.hash();
 
-        event!(
-            name: "eez.sequencer.block.produced",
-            Level::INFO,
+        info!(
             slot.kind = %kind,
             block.number = block_number,
             block.hash = %block_hash,
@@ -779,9 +755,7 @@ where
                 // the window. Channel-closed = Composer task died;
                 // log loudly so the next layer of supervision sees it.
                 if let Err(err) = emitter.tx.send(candidate).await {
-                    event!(
-                        name: "eez.sequencer.batch_candidate.send_failed",
-                        Level::ERROR,
+                    error!(
                         rollup_id = candidate.rollup_id,
                         to_block = candidate.to_block,
                         error = %err,

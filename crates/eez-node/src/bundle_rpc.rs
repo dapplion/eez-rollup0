@@ -34,7 +34,7 @@ use reth_node_api::FullNodeComponents;
 use reth_node_builder::rpc::RpcContext;
 use reth_rpc_eth_api::{EthApiServer, FullEthApiServer};
 use serde::Deserialize;
-use tracing::{Level, event};
+use tracing::info;
 
 /// Subset of the Flashbots `eth_sendBundle` request we honor. Extra
 /// fields (`minTimestamp`, `maxTimestamp`, `revertingTxHashes`, …) are
@@ -105,9 +105,7 @@ where
             last_hash = EthApiServer::send_raw_transaction(&*eth_api, raw.clone()).await?;
         }
 
-        event!(
-            name: "eez.node.l1_embedded.bundle.accepted",
-            Level::INFO,
+        info!(
             tx_count = bundle.txs.len(),
             target_block = bundle.block_number.as_deref().unwrap_or("next"),
             "embedded dev L1 eth_sendBundle: forwarded txs to pool in order",
@@ -118,9 +116,7 @@ where
     })?;
 
     ctx.modules.merge_configured(module)?;
-    event!(
-        name: "eez.node.l1_embedded.bundle.installed",
-        Level::INFO,
+    info!(
         "embedded dev L1: eth_sendBundle RPC installed (composer bundle path no longer \
          degrades to eth_sendRawTransaction)",
     );

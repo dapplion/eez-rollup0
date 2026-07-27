@@ -357,7 +357,6 @@ impl ComposerBuilder {
             .ok_or_else(|| ComposerError::from(ComposerErrorKind::MissingRootReader))?;
         for rollup_id in self.rollups.keys() {
             tracing::info!(
-                name: "composer.rollup_registered",
                 %rollup_id,
                 "rollup registered",
             );
@@ -455,7 +454,6 @@ impl Composer {
         raw_tx: &[u8],
     ) -> ComposerResult<(Composition, Vec<ExecutedAction>)> {
         tracing::info!(
-            name: "composer.simulate.start",
             %entry_id,
             tx_len = raw_tx.len(),
             rollup_count = self.inner.rollups.len(),
@@ -508,7 +506,6 @@ impl Composer {
         let composition = builder.finalize(raw_tx).await?;
 
         tracing::info!(
-            name: "composer.simulate.complete",
             target_count = composition.targets.len(),
             recorded = recorded.len(),
             "composition complete"

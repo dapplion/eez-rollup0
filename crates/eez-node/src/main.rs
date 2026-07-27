@@ -44,7 +44,7 @@ use reth_ethereum_cli::{chainspec::EthereumChainSpecParser, interface::Cli};
 use reth_node_builder::components::BasicPayloadServiceBuilder;
 use reth_node_ethereum::EthereumNode;
 use tokio::sync::mpsc;
-use tracing::{Level, event};
+use tracing::{error, info, warn};
 
 use follower::UnsafeHeadFollower;
 
@@ -147,9 +147,7 @@ fn main() -> eyre::Result<()> {
     let mode = Mode::from_env();
 
     Cli::<EthereumChainSpecParser, NodeExt>::try_parse_from(argv)?.run(async move |builder, ext| {
-        event!(
-            name: "eez.node.launching",
-            Level::INFO,
+        info!(
             mode = mode.name(),
             "launching eez-node",
         );
@@ -203,9 +201,7 @@ fn main() -> eyre::Result<()> {
                         reth_db::mdbx::DatabaseArguments::default(),
                     )
                     .map_err(|e| eyre::eyre!("L1 embedded init_db: {e}"))?;
-                    event!(
-                        name: "eez.node.l1_embedded.launching",
-                        Level::INFO,
+                    info!(
                         kind = "dev",
                         http_port = l1_cfg.http_port,
                         "launching embedded L1 reth (dev)",
@@ -217,9 +213,7 @@ fn main() -> eyre::Result<()> {
                         .extend_rpc_modules(bundle_rpc::install_dev_bundle_rpc)
                         .launch_with_debug_capabilities()
                         .await?;
-                    event!(
-                        name: "eez.node.l1_embedded.ready",
-                        Level::INFO,
+                    info!(
                         kind = "dev",
                         l1_chain_id = %l1_handle.node.chain_spec().chain(),
                         "embedded L1 reth (dev) ready",
@@ -233,9 +227,7 @@ fn main() -> eyre::Result<()> {
                         reth_db::mdbx::DatabaseArguments::default(),
                     )
                     .map_err(|e| eyre::eyre!("L1 embedded init_db: {e}"))?;
-                    event!(
-                        name: "eez.node.l1_embedded.launching",
-                        Level::INFO,
+                    info!(
                         kind = "testing",
                         http_port = l1_cfg.http_port,
                         "launching embedded L1 reth (testing)",
@@ -247,9 +239,7 @@ fn main() -> eyre::Result<()> {
                         .extend_rpc_modules(bundle_rpc::install_dev_bundle_rpc)
                         .launch_with_debug_capabilities()
                         .await?;
-                    event!(
-                        name: "eez.node.l1_embedded.ready",
-                        Level::INFO,
+                    info!(
                         kind = "testing",
                         l1_chain_id = %l1_handle.node.chain_spec().chain(),
                         "embedded L1 reth (testing) ready",
@@ -263,9 +253,7 @@ fn main() -> eyre::Result<()> {
                         reth_db::mdbx::DatabaseArguments::default(),
                     )
                     .map_err(|e| eyre::eyre!("L1 chiado init_db: {e}"))?;
-                    event!(
-                        name: "eez.node.l1_embedded.launching",
-                        Level::INFO,
+                    info!(
                         kind = "chiado",
                         http_port = l1_cfg.http_port,
                         auth_port = l1_cfg.auth_port,
@@ -279,9 +267,7 @@ fn main() -> eyre::Result<()> {
                         .node(reth_gnosis::GnosisNode::default())
                         .launch_with_debug_capabilities()
                         .await?;
-                    event!(
-                        name: "eez.node.l1_embedded.ready",
-                        Level::INFO,
+                    info!(
                         kind = "chiado",
                         l1_chain_id = %chiado_handle.node.chain_spec().inner.chain(),
                         "embedded L1 reth (chiado) ready — cross-chain composer \
@@ -323,9 +309,7 @@ fn main() -> eyre::Result<()> {
         // RollupTiming: required when L1 is engaged; standalone-default
         // when not (only `l2_block_time()` is meaningful in that path).
         let timing = if mode == Mode::Standalone {
-            event!(
-                name: "eez.node.timing.standalone_default",
-                Level::INFO,
+            info!(
                 "standalone mode — using default RollupTiming (L2=2s); set EEZ_*_TIME_MS to override",
             );
             RollupTiming::standalone_default()
@@ -375,9 +359,7 @@ fn main() -> eyre::Result<()> {
                 let witness_db_path =
                     env::var("EEZ_WITNESS_DB_PATH").unwrap_or_else(|_| "eez-witnesses".to_owned());
                 let store = witness_source::new_store(std::path::Path::new(&witness_db_path))?;
-                event!(
-                    name: "eez.node.witness_store.opened",
-                    Level::INFO,
+                info!(
                     path = %witness_db_path,
                     "persistent witness store opened",
                 );
@@ -409,7 +391,7 @@ fn main() -> eyre::Result<()> {
 
         // ─── Standalone: spawn Sequencer + done ──────────────────────
         if mode == Mode::Standalone {
-            event!(name: "eez.node.sequencer.spawned", Level::INFO, mode = "standalone", "spawning eez sequencer");
+            info!(mode = "standalone", "spawning eez sequencer");
             task_executor.spawn_critical_task("eez-sequencer", async move {
                 sequencer.run().await;
             });
@@ -653,9 +635,7 @@ fn main() -> eyre::Result<()> {
                     .rollup(l2_rollup_id_typed, l2_follower_view, l2_follower_cfg)
                     .build()
                     .map_err(|e| eyre::eyre!("cross-chain composer build failed: {e}"))?;
-                    event!(
-                        name: "eez.node.evm_composer.ready",
-                        Level::INFO,
+                    info!(
                         l1_rollup_id = l1_rollup_id_u64,
                         l2_rollup_id = rollup_id,
                         eez_registry = %eez_registry,
@@ -664,9 +644,7 @@ fn main() -> eyre::Result<()> {
                     );
                     Some(composed)
                 } else {
-                    event!(
-                        name: "eez.node.evm_composer.skipped",
-                        Level::WARN,
+                    warn!(
                         "embedded L1 not active; cross-chain EvmComposer disabled",
                     );
                     None
@@ -844,9 +822,7 @@ fn main() -> eyre::Result<()> {
             // way the composer does; None → pure-user-tx batches only.
             drop(sequencer);
             let follower_system_tx_cfg = build_follower_system_tx_cfg(&chain_spec)?;
-            event!(
-                name: "eez.node.follower.system_tx_cfg",
-                Level::INFO,
+            info!(
                 enabled = follower_system_tx_cfg.is_some(),
                 "cross-chain system tx reconstruction config loaded",
             );
@@ -876,9 +852,7 @@ fn main() -> eyre::Result<()> {
                 Ok(()) => break,
                 Err(err) if err.is_source_incomplete() => {
                     catch_up_attempts += 1;
-                    event!(
-                        name: "eez.node.deriver.boot_catch_up.source_incomplete",
-                        Level::WARN,
+                    warn!(
                         mode = mode.name(),
                         attempts = catch_up_attempts,
                         retry_delay_secs = catch_up_retry_delay.as_secs(),
@@ -894,9 +868,7 @@ fn main() -> eyre::Result<()> {
                     );
                 }
                 Err(err) => {
-                    event!(
-                        name: "eez.node.deriver.boot_catch_up.failed",
-                        Level::ERROR,
+                    error!(
                         mode = mode.name(),
                         error = %err,
                         "boot-time catch_up failed; refusing to start L1-active tasks before reconciliation",
@@ -905,9 +877,7 @@ fn main() -> eyre::Result<()> {
                 }
             }
         }
-        event!(
-            name: "eez.node.deriver.spawned",
-            Level::INFO,
+        info!(
             mode = mode.name(),
             initial_posted_through = deriver.cursor(),
             "spawning eez deriver",
@@ -929,18 +899,14 @@ fn main() -> eyre::Result<()> {
                     provider,
                     timing.l2_block_time(),
                 );
-                event!(
-                    name: "eez.node.follower.sequencer_rpc.spawned",
-                    Level::INFO,
+                info!(
                     "spawning sequencer-RPC unsafe-head follower",
                 );
                 task_executor.spawn_critical_task("eez-node-follower-unsafe-head", async move {
                     follower.run().await;
                 });
             } else {
-                event!(
-                    name: "eez.node.follower.l1_derived_only",
-                    Level::INFO,
+                info!(
                     "EEZ_SEQUENCER_RPC not set; running L1-derived-only follower",
                 );
             }
@@ -948,12 +914,12 @@ fn main() -> eyre::Result<()> {
 
         // ─── Composer-only: spawn Sequencer + umbrella ───────────────
         if let (Some(sequencer), Some(composer)) = (sequencer, umbrella) {
-            event!(name: "eez.node.sequencer.spawned", Level::INFO, mode = "composer", "spawning eez sequencer (L1-anchored)");
+            info!(mode = "composer", "spawning eez sequencer (L1-anchored)");
             task_executor.spawn_critical_task("eez-sequencer", async move {
                 sequencer.run().await;
             });
 
-            event!(name: "eez.node.composer.spawned", Level::INFO, "spawning eez composer umbrella");
+            info!("spawning eez composer umbrella");
             task_executor.spawn_critical_task("eez-composer", async move {
                 composer.run().await;
             });
@@ -981,11 +947,11 @@ fn main() -> eyre::Result<()> {
                     continue;
                 };
                 let Ok(url) = env::var(url_env) else {
-                    event!(name: "eez.xchain_front.no_upstream", Level::WARN, port_env, url_env, "cross-chain front port set but no upstream RPC; skipping");
+                    warn!(port_env, url_env, "cross-chain front port set but no upstream RPC; skipping");
                     continue;
                 };
                 let Ok(parsed) = url.parse::<reqwest::Url>() else {
-                    event!(name: "eez.xchain_front.bad_upstream", Level::WARN, %url, "cross-chain front upstream RPC malformed; skipping");
+                    warn!(%url, "cross-chain front upstream RPC malformed; skipping");
                     continue;
                 };
                 let pool = Arc::clone(&held_pool);
@@ -994,7 +960,7 @@ fn main() -> eyre::Result<()> {
                     if let Err(e) =
                         ingress::run_cross_chain_front(port, url, direction, pool, provider).await
                     {
-                        event!(name: "eez.xchain_front.exited", Level::ERROR, error = %e, "cross-chain front exited");
+                        error!(error = %e, "cross-chain front exited");
                     }
                 });
             }
@@ -1139,9 +1105,7 @@ fn warn_on_deprecated_env() {
         "EEZ_COMPOSER_DISABLED",
     ] {
         if env::var_os(name).is_some() {
-            event!(
-                name: "eez.node.env.deprecated",
-                Level::WARN,
+            warn!(
                 env = name,
                 "env var is ignored; mode is derived from EEZ_L1_RPC_URL + (EEZ_PROVER_URL | EEZ_PROOF_SIGNER_KEY) presence (see crate docs)."
             );

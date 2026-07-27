@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 use alloy_primitives::{Address, Bytes, TxHash};
-use tracing::{Level, event};
+use tracing::warn;
 
 use crate::ingress::Direction;
 
@@ -231,9 +231,7 @@ impl HeldPool {
                 && tx.nonce >= conflict_nonce
             {
                 state.release_in_flight(&tx);
-                event!(
-                    name: "eez.held_pool.recovery_conflict",
-                    Level::WARN,
+                warn!(
                     recovered_hash = %tx.hash,
                     replacement_hash = %replacement_hash,
                     sender = %tx.sender,

@@ -30,7 +30,7 @@ use reth_evm::ConfigureEvm;
 use reth_libmdbx::{DatabaseFlags, Environment, Geometry, WriteFlags};
 use reth_storage_api::{BlockReader, HeaderProvider, StateProviderFactory, TransactionVariant};
 use tokio::sync::mpsc;
-use tracing::{Level, event};
+use tracing::{debug, error, warn};
 
 const GIGABYTE: usize = 1024 * 1024 * 1024;
 /// mdbx reserves this as sparse virtual address space (no preallocation) and
@@ -227,18 +227,14 @@ where
             Ok(Some(bw)) => match self.provider.block_hash(number) {
                 Ok(Some(canon)) if canon == bw.hash => return Ok(bw),
                 Ok(_) => {
-                    event!(
-                        name: "eez.node.witness_store.stale_reorg",
-                        Level::WARN,
+                    warn!(
                         number,
                         stored = %bw.hash,
                         "stored witness hash != canonical block; re-executing (reorg)",
                     );
                 }
                 Err(e) => {
-                    event!(
-                        name: "eez.node.witness_store.canon_hash_failed",
-                        Level::WARN,
+                    warn!(
                         number,
                         error = %e,
                         "canonical hash lookup failed; re-executing on-demand",
@@ -248,9 +244,7 @@ where
             Ok(None) => {} // not captured yet → re-exec fallback below
             Err(e) => {
                 // Unexpected; fall back to re-exec rather than fail the slot.
-                event!(
-                    name: "eez.node.witness_store.read_failed",
-                    Level::WARN,
+                warn!(
                     number,
                     error = %e,
                     "witness store read failed; falling back to on-demand re-exec",
@@ -317,9 +311,7 @@ pub async fn run_capture<P, E, F>(
             Ok(Ok(bw)) => {
                 let number = bw.number;
                 if let Err(e) = store.put(number, &bw) {
-                    event!(
-                        name: "eez.node.witness_capture.persist_failed",
-                        Level::ERROR,
+                    error!(
                         number,
                         error = %e,
                         "persisting captured witness failed",
@@ -327,31 +319,20 @@ pub async fn run_capture<P, E, F>(
                 }
                 // Drop finalized witnesses; cheap when nothing is below the floor.
                 match store.purge_settled(settled_floor()) {
-                    Ok(n) if n > 0 => event!(
-                        name: "eez.node.witness_store.purged",
-                        Level::DEBUG,
-                        removed = n,
-                        "purged finalized witnesses",
-                    ),
+                    Ok(n) if n > 0 => debug!(removed = n, "purged finalized witnesses",),
                     Ok(_) => {}
-                    Err(e) => event!(
-                        name: "eez.node.witness_store.purge_failed",
-                        Level::WARN,
+                    Err(e) => warn!(
                         error = %e,
                         "purging finalized witnesses failed",
                     ),
                 }
             }
-            Ok(Err(e)) => event!(
-                name: "eez.node.witness_capture.failed",
-                Level::WARN,
+            Ok(Err(e)) => warn!(
                 %hash,
                 error = %e,
                 "witness capture failed for a committed block; composer will retry the Sync slot",
             ),
-            Err(e) => event!(
-                name: "eez.node.witness_capture.join_error",
-                Level::ERROR,
+            Err(e) => error!(
                 %hash,
                 error = %e,
                 "witness capture task panicked",

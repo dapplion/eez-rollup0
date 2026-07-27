@@ -22,7 +22,7 @@ use eez_control_rpc::v1::{
 };
 use eez_protocol::EcdsaProofSigner;
 use tonic::{Request, Response, Status, Streaming, transport::Server};
-use tracing::{Level, event};
+use tracing::info;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -179,9 +179,7 @@ impl Prover for ProveSvc {
             .signer
             .sign_prehash(public_inputs_hash)
             .map_err(|e| Status::internal(format!("sign publicInputsHash: {e}")))?;
-        event!(
-            name: "eez.proverd.attested",
-            Level::INFO,
+        info!(
             from = header.from_block,
             to = header.to_block,
             blocks = staged.len(),
@@ -217,9 +215,7 @@ async fn main() -> eyre::Result<()> {
         .parse()
         .map_err(|e| eyre::eyre!("EEZ_CCM_L2_ADDRESS: {e}"))?;
 
-    event!(
-        name: "eez.proverd.starting",
-        Level::INFO,
+    info!(
         listen_addr = %args.listen_addr,
         attester = %signer.address(),
         %vkey,

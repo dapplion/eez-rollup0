@@ -37,7 +37,7 @@ use reth_storage_api::{
     BlockReader, BlockSource, StateProvider, StateProviderFactory, TransactionsProvider,
 };
 use tokio::sync::broadcast;
-use tracing::{Level, event};
+use tracing::{debug, error, info, warn};
 
 use crate::held_pool::HeldTx;
 use crate::ingress::Direction;
@@ -195,9 +195,7 @@ async fn inbound_source_nonces_for_drain(
             Ok(nonce) => {
                 source_nonces.insert(key, nonce);
             }
-            Err(err) => event!(
-                name: "eez.composer.cc_compose.source_nonce_check_failed",
-                Level::WARN,
+            Err(err) => warn!(
                 rollup_id,
                 sender = %tx.sender,
                 direction = ?tx.direction,
@@ -225,9 +223,7 @@ fn outbound_source_nonces_for_drain(
             Ok(nonce) => {
                 source_nonces.insert(key, nonce.unwrap_or(0));
             }
-            Err(err) => event!(
-                name: "eez.composer.cc_compose.source_nonce_check_failed",
-                Level::WARN,
+            Err(err) => warn!(
                 rollup_id,
                 sender = %tx.sender,
                 direction = ?tx.direction,
@@ -389,9 +385,7 @@ where
         let mut l1_events = self.inner.l1_watcher.subscribe();
         let our_address = self.inner.submitter.poster_address();
 
-        event!(
-            name: "eez.composer.started",
-            Level::INFO,
+        info!(
             rollup_count = self.inner.rollups.len(),
             our_address = %our_address,
             "composer umbrella loop started",
@@ -432,9 +426,7 @@ where
             }) => {
                 let is_ours = *submitter == our_address;
                 if is_ours {
-                    event!(
-                        name: "eez.composer.batch.confirmed",
-                        Level::INFO,
+                    info!(
                         l1_block_number,
                         tx_hash = %tx_hash,
                         "our batch landed on L1",
@@ -448,18 +440,14 @@ where
                         .values()
                         .any(|r| r.config.expect_external_batches);
                     if any_expects_external {
-                        event!(
-                            name: "eez.composer.batch.external",
-                            Level::INFO,
+                        info!(
                             l1_block_number,
                             tx_hash = %tx_hash,
                             submitter = %submitter,
                             "external batch landed (based mode)",
                         );
                     } else {
-                        event!(
-                            name: "eez.composer.batch.external.unexpected",
-                            Level::ERROR,
+                        error!(
                             l1_block_number,
                             tx_hash = %tx_hash,
                             submitter = %submitter,
@@ -487,9 +475,7 @@ where
                     if txs.is_empty() {
                         continue;
                     }
-                    event!(
-                        name: "eez.composer.optimistic.l1_reorg_recovery",
-                        Level::WARN,
+                    warn!(
                         rollup_id,
                         common_ancestor = common_ancestor_number,
                         new_cursor,
@@ -530,9 +516,7 @@ where
                                     if let Some(pool) = held_pool.as_ref() {
                                         pool.release_in_flight_batch(&txs);
                                     }
-                                    event!(
-                                        name: "eez.composer.finality_audit.ok",
-                                        Level::DEBUG,
+                                    debug!(
                                         rollup_id,
                                         sync_height,
                                         post_batch_hash = %post_batch_hash,
@@ -543,9 +527,7 @@ where
                                     // Detection + tx recovery only —
                                     // repairing the L2 history is the
                                     // Deriver's job.
-                                    event!(
-                                        name: "eez.composer.finality_audit.rolled_out",
-                                        Level::ERROR,
+                                    error!(
                                         rollup_id,
                                         sync_height,
                                         post_batch_hash = %post_batch_hash,
@@ -562,9 +544,7 @@ where
                                     // and poison the next bundle's
                                     // simulation — scream instead of
                                     // guessing (invariant 7).
-                                    event!(
-                                        name: "eez.composer.finality_audit.check_failed",
-                                        Level::ERROR,
+                                    error!(
                                         rollup_id,
                                         sync_height,
                                         post_batch_hash = %post_batch_hash,
@@ -582,19 +562,10 @@ where
             }
             Ok(_) => {}
             Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                event!(
-                    name: "eez.composer.l1_events.lagged",
-                    Level::WARN,
-                    skipped,
-                    "L1 event stream lagged",
-                );
+                warn!(skipped, "L1 event stream lagged",);
             }
             Err(broadcast::error::RecvError::Closed) => {
-                event!(
-                    name: "eez.composer.l1_events.closed",
-                    Level::ERROR,
-                    "L1 event stream closed",
-                );
+                error!("L1 event stream closed",);
             }
         }
     }
@@ -633,18 +604,14 @@ where
         let bundle_target = target_l1_block.map_or(BundleTarget::NextBlock, |block| {
             BundleTarget::Exact { block, timestamp }
         });
-        event!(
-            name: "eez.composer.sync_slot.invoked",
-            Level::INFO,
+        info!(
             rollup_id,
             timestamp,
             mode = ?mode,
             "compose_sync_slot invoked",
         );
         let rollup = self.inner.rollups.get(&rollup_id).or_else(|| {
-            event!(
-                name: "eez.composer.sync_slot.unknown_rollup",
-                Level::ERROR,
+            error!(
                 rollup_id,
                 known_rollups = ?self.inner.rollups.keys().collect::<Vec<_>>(),
                 "compose_sync_slot called for unknown rollup_id",
@@ -652,12 +619,7 @@ where
             None
         })?;
         let Some(pool) = rollup.held_pool.as_ref() else {
-            event!(
-                name: "eez.composer.sync_slot.no_pool",
-                Level::WARN,
-                rollup_id,
-                "rollup has no HeldPool configured",
-            );
+            warn!(rollup_id, "rollup has no HeldPool configured",);
             return None;
         };
         let (Some(evm_composer), Some(ctx)) = (
@@ -665,9 +627,7 @@ where
             self.inner.cc_exec_ctx.as_ref(),
         ) else {
             if !pool.is_empty() {
-                event!(
-                    name: "eez.composer.sync_slot.cross_chain_unavailable",
-                    Level::ERROR,
+                error!(
                     rollup_id,
                     tx_count = pool.len(),
                     "cross-chain composition is unavailable; retaining held transactions",
@@ -714,9 +674,7 @@ where
 
         let blocked = rollup.optimistic.blocking_height(cursor).is_some();
         if blocked {
-            event!(
-                name: "eez.composer.sync_slot.bundle_in_flight",
-                Level::INFO,
+            info!(
                 rollup_id,
                 cursor,
                 parent_number,
@@ -735,9 +693,7 @@ where
                     header: built.header,
                 }),
                 Err(err) => {
-                    event!(
-                        name: "eez.composer.sync_slot.build_failed",
-                        Level::ERROR,
+                    error!(
                         rollup_id,
                         error = %err,
                         "empty Sync block build failed; Sequencer's commit_one fallback takes over",
@@ -762,9 +718,7 @@ where
                 )
                 .await
                 .unwrap_or_else(|err| {
-                    event!(
-                        name: "eez.composer.catchup.minimal_failed",
-                        Level::ERROR,
+                    error!(
                         rollup_id,
                         error = %err,
                         "catchup minimal postBatch failed; Sequencer commits empty Sync",
@@ -795,15 +749,9 @@ where
         let drained_count = drained.len();
         // Per-slot drain visibility (pool depth vs how many txs this bundle
         // took) — DEBUG so it doesn't spam the steady-state INFO stream.
-        event!(
-            name: "eez.composer.sync_slot.drain",
-            Level::DEBUG,
+        debug!(
             rollup_id,
-            cursor,
-            parent_number,
-            pool_len_before,
-            drained_count,
-            "drained held pool at Sync slot",
+            cursor, parent_number, pool_len_before, drained_count, "drained held pool at Sync slot",
         );
 
         // Route each held source-chain transaction through
@@ -831,9 +779,7 @@ where
             .await
         {
             Ok(Some(built)) => {
-                event!(
-                    name: "eez.composer.sync_slot.built",
-                    Level::INFO,
+                info!(
                     rollup_id,
                     tx_count = drained_count,
                     parent_number,
@@ -846,9 +792,7 @@ where
             Err(err) => {
                 // Errors occur before drain classification, so requeueing the
                 // complete original batch is safe.
-                event!(
-                    name: "eez.composer.cc_compose.failed",
-                    Level::ERROR,
+                error!(
                     rollup_id,
                     error = %err,
                     "cross-chain compose failed; retaining held transactions while Sequencer commits a fallback Sync block",
@@ -886,12 +830,9 @@ where
     ) -> Option<SyncSlotBlock> {
         let sync_height = failed.sync_height;
         let Some(committer) = self.inner.committer.get() else {
-            event!(
-                name: "eez.composer.recovery.no_committer",
-                Level::ERROR,
+            error!(
                 rollup_id,
-                sync_height,
-                "committer handle not wired; cannot recover failed batch",
+                sync_height, "committer handle not wired; cannot recover failed batch",
             );
             rollup.optimistic.reinsert_failed(failed);
             return None;
@@ -909,9 +850,7 @@ where
             }
         }
         if let Some((tx_hash, err)) = receipt_error {
-            event!(
-                name: "eez.composer.recovery.receipt_check_failed",
-                Level::WARN,
+            warn!(
                 rollup_id,
                 sync_height,
                 tx_hash = %tx_hash,
@@ -939,9 +878,7 @@ where
                 if let Some(pool) = rollup.held_pool.as_ref() {
                     pool.release_in_flight_batch(&failed.txs);
                 }
-                event!(
-                    name: "eez.composer.recovery.stale_verdict",
-                    Level::WARN,
+                warn!(
                     rollup_id,
                     sync_height,
                     cursor = rollup.l1_head.cursor(),
@@ -952,9 +889,7 @@ where
             let head = committer.last_header();
             if head.number() >= sync_height {
                 if let Err(err) = committer.reorg_to(failed.parent.clone()).await {
-                    event!(
-                        name: "eez.composer.recovery.reorg_failed",
-                        Level::ERROR,
+                    error!(
                         rollup_id,
                         sync_height,
                         error = %err,
@@ -963,18 +898,14 @@ where
                     rollup.optimistic.reinsert_failed(failed);
                     return None;
                 }
-                event!(
-                    name: "eez.composer.recovery.rolled_back",
-                    Level::WARN,
+                warn!(
                     rollup_id,
                     sync_height,
                     head = head.number(),
                     "bundle failed on L1; optimistic Sync block rolled back to parent",
                 );
             } else {
-                event!(
-                    name: "eez.composer.recovery.not_committed",
-                    Level::INFO,
+                info!(
                     rollup_id,
                     sync_height,
                     head = head.number(),
@@ -999,9 +930,7 @@ where
                 if landed.contains(&tx.hash) {
                     dropped += 1;
                     release.push(tx.clone());
-                    event!(
-                        name: "eez.composer.recovery.nonce_burned",
-                        Level::WARN,
+                    warn!(
                         rollup_id,
                         tx_hash = %tx.hash,
                         "user_tx already has an L1 receipt; not re-queueing (user must resubmit)",
@@ -1024,9 +953,7 @@ where
                         dropped += 1;
                         release.push(tx.clone());
                         evicted_chains.push((tx.sender, tx.direction, tx.nonce));
-                        event!(
-                            name: "eez.composer.recovery.poison_evicted",
-                            Level::WARN,
+                        warn!(
                             rollup_id,
                             tx_hash = %tx.hash,
                             sender = %tx.sender,
@@ -1055,9 +982,7 @@ where
                     if cascade {
                         dropped += 1;
                         release.push(t.clone());
-                        event!(
-                            name: "eez.composer.recovery.nonce_chain_evicted",
-                            Level::WARN,
+                        warn!(
                             rollup_id,
                             tx_hash = %t.hash,
                             sender = %t.sender,
@@ -1070,9 +995,7 @@ where
                 });
                 for t in pool.evict_chain_at_or_above(*sender, *direction, *nonce) {
                     dropped += 1;
-                    event!(
-                        name: "eez.composer.recovery.nonce_chain_evicted",
-                        Level::WARN,
+                    warn!(
                         rollup_id,
                         tx_hash = %t.hash,
                         sender = %t.sender,
@@ -1086,9 +1009,7 @@ where
             pool.release_in_flight_batch(&release);
             pool.push_front_batch(keep);
             if re_pushed > 0 || dropped > 0 {
-                event!(
-                    name: "eez.composer.recovery.re_pushed",
-                    Level::INFO,
+                info!(
                     rollup_id,
                     sync_height,
                     re_pushed,
@@ -1201,9 +1122,7 @@ where
         source_nonces.extend(outbound_source_nonces);
         let (drained, stale) = partition_stale(drained, &source_nonces);
         for tx in &stale {
-            event!(
-                name: "eez.composer.cc_compose.stale_nonce_evicted",
-                Level::WARN,
+            warn!(
                 rollup_id,
                 tx_hash = %tx.hash,
                 sender = %tx.sender,
@@ -1240,9 +1159,7 @@ where
         let mut iter = drained.into_iter().enumerate();
         while let Some((idx, held)) = iter.next() {
             if let Some(gap_at) = poison_gap_for(&poison_gaps, &held) {
-                event!(
-                    name: "eez.composer.cc_compose.poison_chain_evicted",
-                    Level::WARN,
+                warn!(
                     rollup_id,
                     tx_idx = idx,
                     tx_hash = %held.hash,
@@ -1260,9 +1177,7 @@ where
             // builder. Zero entries → poison.
             if held.direction == Direction::Outbound {
                 let Some(l2_entry) = self.inner.l2_entry_client.as_deref() else {
-                    event!(
-                        name: "eez.composer.cc_compose.outbound_no_l2_entry",
-                        Level::WARN,
+                    warn!(
                         rollup_id,
                         tx_hash = %held.hash,
                         "outbound tx but no L2 entry client wired (no embedded L1); evicting",
@@ -1285,9 +1200,7 @@ where
                             .flat_map(|t| t.batch.entries.iter().cloned())
                             .collect();
                         if l1_entries.is_empty() {
-                            event!(
-                                name: "eez.composer.cc_compose.outbound_no_entries",
-                                Level::WARN,
+                            warn!(
                                 rollup_id,
                                 tx_idx = idx,
                                 tx_hash = %held.hash,
@@ -1307,9 +1220,7 @@ where
                         // build/replay failure. Evict loudly until grouped multicall
                         // lands (docs/multicall-design.md).
                         if l1_entries.len() > 1 {
-                            event!(
-                                name: "eez.composer.cc_compose.outbound_multicall_unsupported",
-                                Level::WARN,
+                            warn!(
                                 rollup_id,
                                 tx_idx = idx,
                                 tx_hash = %held.hash,
@@ -1325,7 +1236,7 @@ where
                         // If missing, the entry is malformed and must be evicted.
                         let Some(need) = eez_protocol::entries::outbound_ether_out(&l1_entries[0])
                         else {
-                            event!(name: "eez.composer.cc_compose.outbound_ether_out_missing", Level::WARN, rollup_id, tx_idx = idx, tx_hash = %held.hash, "outbound tx is missing ether out entry, likely malformed; evicting");
+                            warn!(rollup_id, tx_idx = idx, tx_hash = %held.hash, "outbound tx is missing ether out entry, likely malformed; evicting");
                             push_poison_root(&mut poison, &mut poison_gaps, held);
                             continue;
                         };
@@ -1336,9 +1247,7 @@ where
                             }
                             if let Some(avail) = escrow_remaining {
                                 if need > avail {
-                                    event!(
-                                        name: "eez.composer.cc_compose.outbound_over_escrow",
-                                        Level::WARN,
+                                    warn!(
                                         rollup_id,
                                         tx_idx = idx,
                                         tx_hash = %held.hash,
@@ -1363,9 +1272,7 @@ where
                         survivors.push(held);
                     }
                     Err(e) if sim_error_is_poison(&e) => {
-                        event!(
-                            name: "eez.composer.cc_compose.outbound_poison",
-                            Level::WARN,
+                        warn!(
                             rollup_id,
                             tx_idx = idx,
                             tx_hash = %held.hash,
@@ -1401,9 +1308,7 @@ where
                         .collect();
                     let target_count = target_entries.len();
                     pending_in.extend(target_entries);
-                    event!(
-                        name: "eez.composer.cc_compose.tx",
-                        Level::INFO,
+                    info!(
                         rollup_id,
                         tx_idx = idx,
                         target_count,
@@ -1413,9 +1318,7 @@ where
                     survivors.push(held);
                 }
                 Err(e) if sim_error_is_poison(&e) => {
-                    event!(
-                        name: "eez.composer.cc_compose.poison_evicted",
-                        Level::WARN,
+                    warn!(
                         rollup_id,
                         tx_idx = idx,
                         tx_hash = %held.hash,
@@ -1443,9 +1346,7 @@ where
             for tx in &poison {
                 // Inclusive eviction releases the poison root's reservation too.
                 for t in pool.evict_chain_at_or_above(tx.sender, tx.direction, tx.nonce) {
-                    event!(
-                        name: "eez.composer.cc_compose.poison_chain_evicted",
-                        Level::WARN,
+                    warn!(
                         rollup_id,
                         tx_hash = %t.hash,
                         sender = %t.sender,
@@ -1459,9 +1360,7 @@ where
 
         // ── Transient abort: re-queue survivors + remainder, minimal. ──
         if let Some((err, rest)) = transient {
-            event!(
-                name: "eez.composer.phase2.transient",
-                Level::WARN,
+            warn!(
                 rollup_id,
                 error = %err,
                 survivors = survivors.len(),
@@ -1475,9 +1374,7 @@ where
                     let Some(gap_at) = poison_gap_for(&poison_gaps, tx) else {
                         return true;
                     };
-                    event!(
-                        name: "eez.composer.cc_compose.poison_chain_evicted",
-                        Level::WARN,
+                    warn!(
                         rollup_id,
                         tx_hash = %tx.hash,
                         sender = %tx.sender,
@@ -1508,9 +1405,7 @@ where
         // emit a minimal postBatch so L1 keeps tracking L2's progression.
         if survivors.is_empty() {
             let evicted = poison.len() + stale.len();
-            event!(
-                name: "eez.composer.phase2.all_poison",
-                Level::WARN,
+            warn!(
                 rollup_id,
                 evicted,
                 "all held txs were stale or failed simulation deterministically; emitting minimal postBatch",
@@ -1542,9 +1437,7 @@ where
         ) {
             Ok(p) => p,
             Err(e) => {
-                event!(
-                    name: "eez.composer.phase2.sync_pairs_failed",
-                    Level::WARN,
+                warn!(
                     rollup_id,
                     error = %e,
                     "build_cross_chain_sync_pairs failed; re-queueing survivors, degrading to minimal postBatch",
@@ -1580,9 +1473,7 @@ where
         ) {
             Ok(b) => b,
             Err(e) => {
-                event!(
-                    name: "eez.composer.phase2.build_failed",
-                    Level::WARN,
+                warn!(
                     rollup_id,
                     error = %e,
                     "build_sync_block failed; re-queueing survivors, degrading to minimal postBatch",
@@ -1617,9 +1508,7 @@ where
         ) {
             Ok(r) => r,
             Err(e) => {
-                event!(
-                    name: "eez.composer.phase2.pair_roots_failed",
-                    Level::WARN,
+                warn!(
                     rollup_id,
                     error = %e,
                     "sync_block_pair_roots failed; re-queueing survivors, degrading to minimal postBatch",
@@ -1662,9 +1551,7 @@ where
         {
             Ok(r) => r,
             Err(e) => {
-                event!(
-                    name: "eez.composer.phase2.prepare_failed",
-                    Level::WARN,
+                warn!(
                     rollup_id,
                     error = %e,
                     "prepare_post_batch_raw failed; re-queueing survivors, degrading to minimal postBatch",
@@ -1704,9 +1591,7 @@ where
                 .filter(|h| h.direction == Direction::Inbound)
                 .map(|h| h.raw_tx.clone()),
         );
-        event!(
-            name: "eez.composer.bundle.dispatched",
-            Level::INFO,
+        info!(
             rollup_id,
             sync_height,
             tx_count = bundle.len(),
@@ -1764,9 +1649,7 @@ where
         ) {
             Ok(built) => built,
             Err(err) => {
-                event!(
-                    name: "eez.composer.phase1.build_failed",
-                    Level::ERROR,
+                error!(
                     rollup_id,
                     error = %err,
                     "minimal Sync block build failed; Sequencer's commit_one fallback takes over",
@@ -1791,9 +1674,7 @@ where
         {
             Ok(raw) => raw,
             Err(err) => {
-                event!(
-                    name: "eez.composer.phase1.prepare_failed",
-                    Level::ERROR,
+                error!(
                     rollup_id,
                     error = %err,
                     "minimal postBatch prepare failed; committing Sync block without emission — L1 catches up next slot",
@@ -1809,9 +1690,7 @@ where
         // recorded in the ledger so the finality audit can look up the
         // postBatch receipt.
         let post_batch_hash = alloy_primitives::keccak256(&minimal_postbatch_raw);
-        event!(
-            name: "eez.composer.phase1.bundle.dispatched",
-            Level::INFO,
+        info!(
             rollup_id,
             sync_height,
             "minimal postBatch dispatched to background observer (leading immediate only)",
@@ -2155,9 +2034,7 @@ where
         // grep `postbatch.anchors` and compare `current_state` to L1's
         // stored root (`rollups(rid).stateRoot`) at submission time:
         // a mismatch is EEZ.sol's StateRootMismatch / 0x78cb4214.
-        event!(
-            name: "eez.composer.postbatch.anchors",
-            Level::INFO,
+        info!(
             rollup_id,
             posted,
             from,
@@ -2435,18 +2312,14 @@ async fn observe_bundle_outcome(
         })
     );
     match &outcome {
-        Ok(o) => event!(
-            name: "eez.composer.bundle.observed",
-            Level::INFO,
+        Ok(o) => info!(
             rollup_id,
             sync_height,
             settled,
             outcome = ?o,
             "bundle outcome observed",
         ),
-        Err(err) => event!(
-            name: "eez.composer.bundle.observe_failed",
-            Level::WARN,
+        Err(err) => warn!(
             rollup_id,
             sync_height,
             error = %err,

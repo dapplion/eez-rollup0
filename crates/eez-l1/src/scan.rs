@@ -10,7 +10,7 @@ use eez_protocol::abi::{
     BatchPosted, L2ExecutionPerformed, ProofSystemBatchPerVerificationEntriesSol,
     postAndVerifyBatchCall,
 };
-use tracing::{Level, event};
+use tracing::warn;
 
 use crate::error::{L1Error, L1Result};
 
@@ -281,9 +281,7 @@ async fn fetch_log_transaction(
         return Ok(tx);
     }
 
-    event!(
-        name: "eez.l1.scan_batch_logs.tx_by_index_missing",
-        Level::WARN,
+    warn!(
         l1_block_number,
         tx_index,
         tx_hash = %tx_hash,

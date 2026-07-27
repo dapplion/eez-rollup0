@@ -20,7 +20,7 @@ use alloy_provider::{Provider, ProviderBuilder};
 use alloy_rpc_types_eth::Filter;
 use alloy_sol_types::SolEvent;
 use eez_protocol::abi::L2ExecutionPerformed;
-use tracing::{Level, event};
+use tracing::{info, warn};
 
 use crate::config::SubmitterConfig;
 use crate::error::{L1Error, L1Result};
@@ -175,9 +175,7 @@ impl Submitter {
         // Dispatch breadcrumb: correlate this postBatch tx to the L1 block we
         // aim it at. `SendOutcome::Included` later carries the ACTUAL inclusion
         // block, so joining on tx_hash gives the N+1 next-slot targeting hit-rate.
-        event!(
-            name: "eez.submitter.bundle.dispatch",
-            Level::INFO,
+        info!(
             tx_hash = %post_batch_hash,
             target_block,
             exact = matches!(target, BundleTarget::Exact { .. }),
@@ -341,9 +339,7 @@ impl Inner {
                     .await
             }
             Err(L1Error::BundleRpcUnsupported) => {
-                event!(
-                    name: "eez.submitter.bundle.mempool_fallback",
-                    Level::INFO,
+                info!(
                     target_block,
                     tx_count = raw_txs.len(),
                     "relay has no eth_sendBundle; submitting txs via mempool in order",
@@ -365,9 +361,7 @@ impl Inner {
                                 "mempool fallback: postBatch rejected: {err}"
                             )));
                         }
-                        event!(
-                            name: "eez.submitter.mempool.user_tx_rejected",
-                            Level::WARN,
+                        warn!(
                             tx_idx = idx,
                             error = %err,
                             "mempool fallback: user_tx rejected; continuing without it",
@@ -435,17 +429,13 @@ impl Inner {
                         ));
                     }
                     Ok(_) => {}
-                    Err(err) => event!(
-                        name: "eez.submitter.observe.head_read_failed",
-                        Level::WARN,
+                    Err(err) => warn!(
                         tx_hash = %tx_hash,
                         error = %err,
                         "head read failed during bundle observation; retrying",
                     ),
                 },
-                Err(err) => event!(
-                    name: "eez.submitter.observe.receipt_read_failed",
-                    Level::WARN,
+                Err(err) => warn!(
                     tx_hash = %tx_hash,
                     error = %err,
                     "receipt read failed during bundle observation; retrying",
@@ -456,9 +446,7 @@ impl Inner {
                 // Sanity breadcrumb only — NOT a verdict. The loop
                 // keeps going; death is decided solely by the chain
                 // passing the target block.
-                event!(
-                    name: "eez.submitter.observe.slow",
-                    Level::WARN,
+                warn!(
                     tx_hash = %tx_hash,
                     target_block,
                     elapsed_secs = start.elapsed().as_secs(),
@@ -562,9 +550,7 @@ pub async fn post_bundle(
         .json()
         .await
         .map_err(|e| L1Error::Provider(format!("eth_sendBundle decode: {e}")))?;
-    event!(
-        name: "eez.submitter.bundle.sent",
-        Level::INFO,
+    info!(
         target_block,
         tx_count = raw_tx_hexes.len(),
         response = %resp,
@@ -583,9 +569,7 @@ pub async fn post_bundle(
 }
 
 fn dropped(tx_hash: TxHash, target_block: u64, reason: &'static str) -> SendOutcome {
-    event!(
-        name: "eez.submitter.bundle.dropped",
-        Level::WARN,
+    warn!(
         target_block,
         tx_hash = %tx_hash,
         reason,

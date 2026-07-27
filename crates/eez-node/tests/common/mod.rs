@@ -965,7 +965,7 @@ impl NodeHandle {
         let patterns = [
             "reorg rolled out",
             "rewinding ring to common ancestor",
-            "l1.reorg.retreated",
+            "L2 safe cursor retreated",
             "L1 reorg reported",
         ];
         wait_for(timeout, || async {
@@ -992,7 +992,7 @@ impl NodeHandle {
         let patterns = [
             "Fatal",
             "UnexpectedStaticFile",
-            "eez.deriver.state.diverged",
+            "differs from batch's claimed",
             "local L2 state root differs",
             "engine rejected safe/finalized FCU",
             "payload builder returned no payload",

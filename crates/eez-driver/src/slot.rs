@@ -35,7 +35,7 @@ use async_trait::async_trait;
 use reth_primitives_traits::SealedHeader;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
-use tracing::{Level, event};
+use tracing::{debug, error, warn};
 
 use crate::timing::RollupTiming;
 
@@ -331,9 +331,7 @@ where
             tokio::select! {
                 maybe_head = source.next_head() => {
                     let Some(head) = maybe_head else {
-                        event!(
-                            name: "eez.slot.l1_anchored.source_closed",
-                            Level::ERROR,
+                        error!(
                             "L1 head source closed; L1-anchored scheduler exiting",
                         );
                         return;
@@ -349,9 +347,7 @@ where
                         // proof_window_open apart — a watcher catch-up
                         // burst. The newest anchor wins; the Sequencer's
                         // Catchup covers the skipped slot's span.
-                        event!(
-                            name: "eez.slot.l1_anchored.trigger_superseded",
-                            Level::WARN,
+                        warn!(
                             stale_block_height = stale.block_height,
                             block_height,
                             l1_head = head.block_number,
@@ -371,9 +367,7 @@ where
                     let fired = pending
                         .take()
                         .expect("branch enabled only while pending.is_some()");
-                    event!(
-                        name: "eez.slot.l1_anchored.trigger",
-                        Level::DEBUG,
+                    debug!(
                         l1_head = fired.l1_head,
                         l1_timestamp = fired.l1_timestamp,
                         sync_slot_timestamp = fired.timestamp,
@@ -401,9 +395,7 @@ where
                         Err(mpsc::error::TrySendError::Full(_)) => {
                             // Sequencer is mid-burst; the next tick
                             // re-nudges, nothing is lost.
-                            event!(
-                                name: "eez.slot.l1_anchored.live_tick_skipped",
-                                Level::DEBUG,
+                            debug!(
                                 sync_slot_block_height,
                                 "schedule channel full; skipping live tick",
                             );

@@ -19,7 +19,7 @@ use eez_control_rpc::v1::{
     ProveHeader, prove_chunk, prover_client::ProverClient,
 };
 use eez_prover::{Prover, ProverError, ProverResult, ProvingContext};
-use tracing::{Level, event};
+use tracing::info;
 
 /// A [`Prover`] that proves a window on a remote `eez-proverd` over the
 /// `prove.v1.Prover` gRPC service. Cheap to clone (`Arc<Inner>`).
@@ -130,9 +130,7 @@ impl Prover for RemoteProver {
             &resp.public_inputs_hash,
             self.inner.attester,
         )?;
-        event!(
-            name: "eez.prover_client.attested",
-            Level::INFO,
+        info!(
             from = ctx.from_block,
             to = ctx.to_block,
             blocks = n_blocks,
