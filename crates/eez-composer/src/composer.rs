@@ -167,12 +167,13 @@ impl CrossChainWiring {
     ///
     /// Surfaces simulation, dispatch, and finalization failures as
     /// [`eez_protocol::ComposerError`].
-    pub async fn simulate_and_resolve(
+    // TODO(#57): plain error enums shrink ComposerError; drop this then.
+    #[allow(clippy::result_large_err)]
+    pub fn simulate_and_resolve(
         &self,
         raw_tx: &[u8],
     ) -> eez_protocol::ComposerResult<eez_protocol::Composition> {
         self.simulate_and_resolve_recorded_for(self.entry_rollup_id, &*self.entry_client, raw_tx)
-            .await
             .map(|(composition, _recorded)| composition)
     }
 
@@ -188,7 +189,8 @@ impl CrossChainWiring {
     /// # Errors
     ///
     /// Same as [`simulate_and_resolve`](Self::simulate_and_resolve).
-    pub async fn simulate_and_resolve_recorded_for(
+    #[allow(clippy::result_large_err)] // TODO(#57): same as simulate_and_resolve
+    pub fn simulate_and_resolve_recorded_for(
         &self,
         entry_id: eez_protocol::RollupId,
         entry_client: &(dyn eez_protocol::executor::ChainClient + Send + Sync),
@@ -1429,14 +1431,11 @@ where
             // its user tx); the load tx is built post-drain by the canonical
             // builder. Zero entries → poison.
             if held.direction == Direction::Outbound {
-                match evm_composer
-                    .simulate_and_resolve_recorded_for(
-                        eez_protocol::RollupId(rollup_id),
-                        cc.l2_entry_client.as_ref(),
-                        held.raw_tx.as_ref(),
-                    )
-                    .await
-                {
+                match evm_composer.simulate_and_resolve_recorded_for(
+                    eez_protocol::RollupId(rollup_id),
+                    cc.l2_entry_client.as_ref(),
+                    held.raw_tx.as_ref(),
+                ) {
                     Ok((composition, _recorded)) => {
                         let l1_entries: Vec<eez_protocol::abi::ExecutionEntrySol> = composition
                             .targets
@@ -1552,10 +1551,7 @@ where
 
             // ── INBOUND (L1→L2) arm. Stage the deferred target entries; the
             // delivery system txs are built post-drain (after all outbound loads).
-            match evm_composer
-                .simulate_and_resolve(held.raw_tx.as_ref())
-                .await
-            {
+            match evm_composer.simulate_and_resolve(held.raw_tx.as_ref()) {
                 Ok(composition) => {
                     let target_entries: Vec<_> = composition
                         .targets
