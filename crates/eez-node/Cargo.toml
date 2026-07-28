@@ -92,10 +92,5 @@ reth-chainspec.workspace = true
 serde_json = "1"
 tempfile = "3"
 
-[features]
-# TEST-ONLY passthrough to eez-composer/fault-inject (deriver-gate attack test).
-# NEVER enabled in normal/release builds. Revert: `git restore`.
-fault-inject = ["eez-composer/fault-inject"]
-
 [lints]
 workspace = true
