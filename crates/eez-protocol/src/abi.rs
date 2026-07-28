@@ -389,7 +389,7 @@ mod selector_locks {
     /// (`out/EEZ.sol/EEZ.json` methodIdentifiers @ 5c51e02) pins our L1
     /// entry/lookup/batch ABI byte-for-byte — a single field reorder/add/remove
     /// flips it — which is what makes the `keccak256(abi.encode(entry))`
-    /// byte-locks (counterl1_vectors.rs) a true on-chain oracle.
+    /// byte-locks (cross_chain_call_hash_vectors.rs) a true on-chain oracle.
     #[test]
     fn l1_postbatch_selector_matches_upstream() {
         assert_eq!(
