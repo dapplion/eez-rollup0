@@ -37,7 +37,7 @@ use reth_storage_api::{
     BlockReader, BlockSource, StateProvider, StateProviderFactory, TransactionsProvider,
 };
 use tokio::sync::broadcast;
-use tracing::{debug, error, info, warn};
+use tracing::{Instrument, debug, error, info, warn};
 
 use crate::held_pool::HeldTx;
 use crate::ingress::Direction;
@@ -466,7 +466,9 @@ where
                 // Deriver independently retreats the cursor and the L2
                 // head; `highest_l2_at_or_below_l1` reads the same
                 // batch index it prunes, so this is order-independent.
-                for (rollup_id, rollup) in &self.rollups {
+                for (pointer_rollup_id, rollup) in &self.rollups {
+                    let _span =
+                        tracing::info_span!("rollup", rollup_id = *pointer_rollup_id).entered();
                     let new_cursor = rollup
                         .l1_head
                         .highest_l2_at_or_below_l1(*common_ancestor_number)
@@ -476,7 +478,6 @@ where
                         continue;
                     }
                     warn!(
-                        rollup_id,
                         common_ancestor = common_ancestor_number,
                         new_cursor,
                         tx_count = txs.len(),
@@ -497,7 +498,7 @@ where
                 // effects on L2 (invariant 7: never drop blind). The
                 // receipt checks are async and `on_l1_event` is sync,
                 // so the audit runs in a spawned task per rollup.
-                for (rollup_id, rollup) in &self.rollups {
+                for (pointer_rollup_id, rollup) in &self.rollups {
                     let Some(fin_l2) = rollup.l1_head.highest_l2_at_or_below_l1(*block_number)
                     else {
                         continue;
@@ -506,7 +507,7 @@ where
                     if finalized.is_empty() {
                         continue;
                     }
-                    let rollup_id = *rollup_id;
+                    let rollup_id = *pointer_rollup_id;
                     let submitter = self.submitter.clone();
                     let held_pool = rollup.held_pool.clone();
                     tokio::spawn(async move {
@@ -517,7 +518,6 @@ where
                                         pool.release_in_flight_batch(&txs);
                                     }
                                     debug!(
-                                        rollup_id,
                                         sync_height,
                                         post_batch_hash = %post_batch_hash,
                                         "finalized batch audited: postBatch receipt present; ledger entry dropped",
@@ -528,7 +528,6 @@ where
                                     // repairing the L2 history is the
                                     // Deriver's job.
                                     error!(
-                                        rollup_id,
                                         sync_height,
                                         post_batch_hash = %post_batch_hash,
                                         tx_count = txs.len(),
@@ -545,7 +544,6 @@ where
                                     // simulation — scream instead of
                                     // guessing (invariant 7).
                                     error!(
-                                        rollup_id,
                                         sync_height,
                                         post_batch_hash = %post_batch_hash,
                                         error = %err,
@@ -557,7 +555,8 @@ where
                                 }
                             }
                         }
-                    });
+                    }
+                    .instrument(tracing::info_span!("rollup", rollup_id)));
                 }
             }
             Ok(_) => {}
@@ -589,6 +588,7 @@ where
     /// Each drained tx runs through `simulate_and_resolve` and the rich Sync
     /// block + atomic L1 bundle dispatch via `compose_via_evm_composer`
     /// (optimistic). Held transactions are never executed directly on L2.
+    #[tracing::instrument(skip_all, fields(rollup_id = rollup_id, timestamp = timestamp))]
     async fn compose_sync_slot(
         &self,
         rollup_id: u64,
@@ -605,21 +605,18 @@ where
             BundleTarget::Exact { block, timestamp }
         });
         info!(
-            rollup_id,
-            timestamp,
             mode = ?mode,
             "compose_sync_slot invoked",
         );
         let rollup = self.inner.rollups.get(&rollup_id).or_else(|| {
             error!(
-                rollup_id,
                 known_rollups = ?self.inner.rollups.keys().collect::<Vec<_>>(),
                 "compose_sync_slot called for unknown rollup_id",
             );
             None
         })?;
         let Some(pool) = rollup.held_pool.as_ref() else {
-            warn!(rollup_id, "rollup has no HeldPool configured",);
+            warn!("rollup has no HeldPool configured",);
             return None;
         };
         let (Some(evm_composer), Some(ctx)) = (
@@ -628,7 +625,6 @@ where
         ) else {
             if !pool.is_empty() {
                 error!(
-                    rollup_id,
                     tx_count = pool.len(),
                     "cross-chain composition is unavailable; retaining held transactions",
                 );
@@ -675,7 +671,6 @@ where
         let blocked = rollup.optimistic.blocking_height(cursor).is_some();
         if blocked {
             info!(
-                rollup_id,
                 cursor,
                 parent_number,
                 "previous postBatch unresolved; committing Sync block without emission this slot",
@@ -694,7 +689,6 @@ where
                 }),
                 Err(err) => {
                     error!(
-                        rollup_id,
                         error = %err,
                         "empty Sync block build failed; Sequencer's commit_one fallback takes over",
                     );
@@ -719,7 +713,6 @@ where
                 .await
                 .unwrap_or_else(|err| {
                     error!(
-                        rollup_id,
                         error = %err,
                         "catchup minimal postBatch failed; Sequencer commits empty Sync",
                     );
@@ -750,8 +743,8 @@ where
         // Per-slot drain visibility (pool depth vs how many txs this bundle
         // took) — DEBUG so it doesn't spam the steady-state INFO stream.
         debug!(
-            rollup_id,
-            cursor, parent_number, pool_len_before, drained_count, "drained held pool at Sync slot",
+            cursor,
+            parent_number, pool_len_before, drained_count, "drained held pool at Sync slot",
         );
 
         // Route each held source-chain transaction through
@@ -780,11 +773,8 @@ where
         {
             Ok(Some(built)) => {
                 info!(
-                    rollup_id,
                     tx_count = drained_count,
-                    parent_number,
-                    timestamp,
-                    "built Sync block carrying {{tx_count}} held tx(s)",
+                    parent_number, "built Sync block carrying {{tx_count}} held tx(s)",
                 );
                 Some(built)
             }
@@ -793,7 +783,6 @@ where
                 // Errors occur before drain classification, so requeueing the
                 // complete original batch is safe.
                 error!(
-                    rollup_id,
                     error = %err,
                     "cross-chain compose failed; retaining held transactions while Sequencer commits a fallback Sync block",
                 );
@@ -822,6 +811,7 @@ where
     /// bail + next trigger's `Catchup` rebuild the chain with correct
     /// (+l2_block_time) timestamps, which a same-slot rebuild on the
     /// retreated parent could not honor.
+    #[tracing::instrument(skip_all, fields(rollup_id = rollup_id))]
     async fn recover_failed_batch(
         &self,
         rollup_id: u64,
@@ -831,8 +821,8 @@ where
         let sync_height = failed.sync_height;
         let Some(committer) = self.inner.committer.get() else {
             error!(
-                rollup_id,
-                sync_height, "committer handle not wired; cannot recover failed batch",
+                sync_height,
+                "committer handle not wired; cannot recover failed batch",
             );
             rollup.optimistic.reinsert_failed(failed);
             return None;
@@ -851,7 +841,6 @@ where
         }
         if let Some((tx_hash, err)) = receipt_error {
             warn!(
-                rollup_id,
                 sync_height,
                 tx_hash = %tx_hash,
                 error = %err,
@@ -879,7 +868,6 @@ where
                     pool.release_in_flight_batch(&failed.txs);
                 }
                 warn!(
-                    rollup_id,
                     sync_height,
                     cursor = rollup.l1_head.cursor(),
                     "failure verdict is stale — Deriver confirmed the batch from L1; dropping recovery",
@@ -890,7 +878,6 @@ where
             if head.number() >= sync_height {
                 if let Err(err) = committer.reorg_to(failed.parent.clone()).await {
                     error!(
-                        rollup_id,
                         sync_height,
                         error = %err,
                         "reorg_to failed; keeping entry Failed — next slot retries",
@@ -899,14 +886,12 @@ where
                     return None;
                 }
                 warn!(
-                    rollup_id,
                     sync_height,
                     head = head.number(),
                     "bundle failed on L1; optimistic Sync block rolled back to parent",
                 );
             } else {
                 info!(
-                    rollup_id,
                     sync_height,
                     head = head.number(),
                     "failed Sync block never became canonical; nothing to roll back",
@@ -931,7 +916,6 @@ where
                     dropped += 1;
                     release.push(tx.clone());
                     warn!(
-                        rollup_id,
                         tx_hash = %tx.hash,
                         "user_tx already has an L1 receipt; not re-queueing (user must resubmit)",
                     );
@@ -954,7 +938,6 @@ where
                         release.push(tx.clone());
                         evicted_chains.push((tx.sender, tx.direction, tx.nonce));
                         warn!(
-                            rollup_id,
                             tx_hash = %tx.hash,
                             sender = %tx.sender,
                             nonce = tx.nonce,
@@ -983,7 +966,6 @@ where
                         dropped += 1;
                         release.push(t.clone());
                         warn!(
-                            rollup_id,
                             tx_hash = %t.hash,
                             sender = %t.sender,
                             nonce = t.nonce,
@@ -996,7 +978,6 @@ where
                 for t in pool.evict_chain_at_or_above(*sender, *direction, *nonce) {
                     dropped += 1;
                     warn!(
-                        rollup_id,
                         tx_hash = %t.hash,
                         sender = %t.sender,
                         nonce = t.nonce,
@@ -1010,7 +991,6 @@ where
             pool.push_front_batch(keep);
             if re_pushed > 0 || dropped > 0 {
                 info!(
-                    rollup_id,
                     sync_height,
                     re_pushed,
                     dropped,
@@ -1035,6 +1015,7 @@ where
     ///
     /// # Errors
     /// Returns errors only before drain classification begins.
+    #[tracing::instrument(skip_all, fields(rollup_id = rollup_id))]
     async fn compose_via_evm_composer(
         &self,
         evm_composer: &eez_protocol::Composer,
@@ -1123,7 +1104,6 @@ where
         let (drained, stale) = partition_stale(drained, &source_nonces);
         for tx in &stale {
             warn!(
-                rollup_id,
                 tx_hash = %tx.hash,
                 sender = %tx.sender,
                 nonce = tx.nonce,
@@ -1160,7 +1140,6 @@ where
         while let Some((idx, held)) = iter.next() {
             if let Some(gap_at) = poison_gap_for(&poison_gaps, &held) {
                 warn!(
-                    rollup_id,
                     tx_idx = idx,
                     tx_hash = %held.hash,
                     sender = %held.sender,
@@ -1178,7 +1157,6 @@ where
             if held.direction == Direction::Outbound {
                 let Some(l2_entry) = self.inner.l2_entry_client.as_deref() else {
                     warn!(
-                        rollup_id,
                         tx_hash = %held.hash,
                         "outbound tx but no L2 entry client wired (no embedded L1); evicting",
                     );
@@ -1201,7 +1179,6 @@ where
                             .collect();
                         if l1_entries.is_empty() {
                             warn!(
-                                rollup_id,
                                 tx_idx = idx,
                                 tx_hash = %held.hash,
                                 "outbound tx produced no L1 settlement entry; evicting (resubmit required)",
@@ -1221,7 +1198,6 @@ where
                         // lands (docs/multicall-design.md).
                         if l1_entries.len() > 1 {
                             warn!(
-                                rollup_id,
                                 tx_idx = idx,
                                 tx_hash = %held.hash,
                                 entries = l1_entries.len(),
@@ -1236,7 +1212,7 @@ where
                         // If missing, the entry is malformed and must be evicted.
                         let Some(need) = eez_protocol::entries::outbound_ether_out(&l1_entries[0])
                         else {
-                            warn!(rollup_id, tx_idx = idx, tx_hash = %held.hash, "outbound tx is missing ether out entry, likely malformed; evicting");
+                            warn!(tx_idx = idx, tx_hash = %held.hash, "outbound tx is missing ether out entry, likely malformed; evicting");
                             push_poison_root(&mut poison, &mut poison_gaps, held);
                             continue;
                         };
@@ -1248,7 +1224,6 @@ where
                             if let Some(avail) = escrow_remaining {
                                 if need > avail {
                                     warn!(
-                                        rollup_id,
                                         tx_idx = idx,
                                         tx_hash = %held.hash,
                                         need = %need,
@@ -1273,7 +1248,6 @@ where
                     }
                     Err(e) if sim_error_is_poison(&e) => {
                         warn!(
-                            rollup_id,
                             tx_idx = idx,
                             tx_hash = %held.hash,
                             error = %e,
@@ -1309,7 +1283,6 @@ where
                     let target_count = target_entries.len();
                     pending_in.extend(target_entries);
                     info!(
-                        rollup_id,
                         tx_idx = idx,
                         target_count,
                         "simulate_and_resolve produced {{target_count}} target(s) for held tx #{{tx_idx}}",
@@ -1319,7 +1292,6 @@ where
                 }
                 Err(e) if sim_error_is_poison(&e) => {
                     warn!(
-                        rollup_id,
                         tx_idx = idx,
                         tx_hash = %held.hash,
                         sender = %held.sender,
@@ -1347,7 +1319,6 @@ where
                 // Inclusive eviction releases the poison root's reservation too.
                 for t in pool.evict_chain_at_or_above(tx.sender, tx.direction, tx.nonce) {
                     warn!(
-                        rollup_id,
                         tx_hash = %t.hash,
                         sender = %t.sender,
                         nonce = t.nonce,
@@ -1361,7 +1332,6 @@ where
         // ── Transient abort: re-queue survivors + remainder, minimal. ──
         if let Some((err, rest)) = transient {
             warn!(
-                rollup_id,
                 error = %err,
                 survivors = survivors.len(),
                 "transient compose failure; re-queueing and degrading to minimal postBatch this slot",
@@ -1375,7 +1345,6 @@ where
                         return true;
                     };
                     warn!(
-                        rollup_id,
                         tx_hash = %tx.hash,
                         sender = %tx.sender,
                         nonce = tx.nonce,
@@ -1406,7 +1375,6 @@ where
         if survivors.is_empty() {
             let evicted = poison.len() + stale.len();
             warn!(
-                rollup_id,
                 evicted,
                 "all held txs were stale or failed simulation deterministically; emitting minimal postBatch",
             );
@@ -1438,7 +1406,6 @@ where
             Ok(p) => p,
             Err(e) => {
                 warn!(
-                    rollup_id,
                     error = %e,
                     "build_cross_chain_sync_pairs failed; re-queueing survivors, degrading to minimal postBatch",
                 );
@@ -1474,7 +1441,6 @@ where
             Ok(b) => b,
             Err(e) => {
                 warn!(
-                    rollup_id,
                     error = %e,
                     "build_sync_block failed; re-queueing survivors, degrading to minimal postBatch",
                 );
@@ -1509,7 +1475,6 @@ where
             Ok(r) => r,
             Err(e) => {
                 warn!(
-                    rollup_id,
                     error = %e,
                     "sync_block_pair_roots failed; re-queueing survivors, degrading to minimal postBatch",
                 );
@@ -1552,7 +1517,6 @@ where
             Ok(r) => r,
             Err(e) => {
                 warn!(
-                    rollup_id,
                     error = %e,
                     "prepare_post_batch_raw failed; re-queueing survivors, degrading to minimal postBatch",
                 );
@@ -1592,7 +1556,6 @@ where
                 .map(|h| h.raw_tx.clone()),
         );
         info!(
-            rollup_id,
             sync_height,
             tx_count = bundle.len(),
             entry_count = total_entries,
@@ -1629,6 +1592,7 @@ where
     /// If even the minimal postBatch can't be prepared, the block is
     /// still returned (commit-without-emission) — L2 cadence is
     /// unconditional; L1 catches up via the next emitted batch.
+    #[tracing::instrument(skip_all, fields(rollup_id = rollup_id))]
     async fn dispatch_minimal_postbatch(
         &self,
         ctx: &CrossChainExecCtx,
@@ -1650,7 +1614,6 @@ where
             Ok(built) => built,
             Err(err) => {
                 error!(
-                    rollup_id,
                     error = %err,
                     "minimal Sync block build failed; Sequencer's commit_one fallback takes over",
                 );
@@ -1675,7 +1638,6 @@ where
             Ok(raw) => raw,
             Err(err) => {
                 error!(
-                    rollup_id,
                     error = %err,
                     "minimal postBatch prepare failed; committing Sync block without emission — L1 catches up next slot",
                 );
@@ -1691,7 +1653,6 @@ where
         // postBatch receipt.
         let post_batch_hash = alloy_primitives::keccak256(&minimal_postbatch_raw);
         info!(
-            rollup_id,
             sync_height,
             "minimal postBatch dispatched to background observer (leading immediate only)",
         );
@@ -2289,6 +2250,7 @@ fn assert_batch_registry_native(batch: &eez_protocol::EvmBatch, rid: U256) -> Re
 /// "Settled" requires an `L2ExecutionPerformed` in the inclusion block
 /// whose `newState` equals `expected_final_state` (the built Sync block's
 /// root) — the leading immediate advancing L1 partway doesn't count.
+#[tracing::instrument(skip_all, fields(rollup_id = rollup_id))]
 async fn observe_bundle_outcome(
     rollup_id: u64,
     sync_height: u64,
@@ -2313,14 +2275,12 @@ async fn observe_bundle_outcome(
     );
     match &outcome {
         Ok(o) => info!(
-            rollup_id,
             sync_height,
             settled,
             outcome = ?o,
             "bundle outcome observed",
         ),
         Err(err) => warn!(
-            rollup_id,
             sync_height,
             error = %err,
             "bundle submission/observation errored; treating as a drop (re-queue; slot recovery re-verifies via cursor)",
