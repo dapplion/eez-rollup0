@@ -137,7 +137,7 @@ pub use rolling_hash::{
     CALL_BEGIN, CALL_END, EntryRollingHash, NESTED_BEGIN, NESTED_END, StaticCallRollingHash,
 };
 #[doc(inline)]
-pub use rollup_id::{ChainIdentity, RollupId};
+pub use rollup_id::RollupId;
 #[doc(inline)]
 pub use signer::{EcdsaProofSigner, SignerError};
 #[doc(inline)]
