@@ -77,15 +77,26 @@ pub struct AnvilConfig {
     pub mnemonic: Option<&'static str>,
     pub hardfork: Option<&'static str>,
     pub gas_limit: Option<u64>,
+    /// Genesis timestamp passed via `--timestamp`. `None` lets anvil
+    /// pick wall-clock now. Tests set this to match reth's `--chain
+    /// dev` genesis timestamp so the L1-anchored Sequencer's
+    /// sync-slot block-height math doesn't compute an astronomical
+    /// catchup gap from (`L1_now` - `L2_genesis`) / `L2_block_time`.
+    pub timestamp: Option<u64>,
 }
 
 impl Default for AnvilConfig {
     fn default() -> Self {
         Self {
-            block_time_secs: 1,
+            // 2s matches the post-#14 L1-anchored sequencer's default
+            // `EEZ_L1_BLOCK_TIME_MS=2000` and gives the integer K=2
+            // (with L2=1s) the timing validator demands.
+            block_time_secs: 2,
             mnemonic: None,
             hardfork: None,
             gas_limit: None,
+            // reth `--chain dev` genesis ts: 0x6490fdd2.
+            timestamp: Some(0x6490_fdd2),
         }
     }
 }
@@ -96,10 +107,14 @@ impl AnvilConfig {
     /// cancun still permit `anvil_reorg`.)
     pub fn for_reorg() -> Self {
         Self {
-            block_time_secs: 1,
+            block_time_secs: 2,
             mnemonic: Some(HARDHAT_MNEMONIC),
             hardfork: Some("cancun"),
             gas_limit: Some(30_000_000),
+            // Match the dev-chain genesis timestamp; the reorg test
+            // uses a custom L2 genesis but it also keeps the
+            // 0x6490fdd2 timestamp (see tests/fixtures/genesis.json).
+            timestamp: Some(0x6490_fdd2),
         }
     }
 }
@@ -128,6 +143,9 @@ impl Anvil {
         }
         if let Some(g) = cfg.gas_limit {
             cmd.args(["--gas-limit", &g.to_string()]);
+        }
+        if let Some(ts) = cfg.timestamp {
+            cmd.args(["--timestamp", &ts.to_string()]);
         }
         let child = cmd
             .stdout(Stdio::null())
@@ -324,6 +342,35 @@ impl Harness {
                 "EEZ_L2_DATADIR",
                 "/tmp/unused-overridden-by-flag".to_string(),
             ),
+            // Embedded L1 reth is incompatible with this harness: it
+            // hard-codes ports (18545/18546) that collide both with
+            // itself (auth==ws) and across parallel tests, and the
+            // harness already provides anvil as L1. Force it off; the
+            // composer takes the postBatch-only path (no cross-chain
+            // EvmComposer) which is correct for these tests since
+            // `held_pool` is never populated.
+            ("EEZ_L1_EMBEDDED", "0".to_string()),
+            // CrossChainExecCtx requires these even without an
+            // embedded L1 — used to sign the postBatch tx + (would-be)
+            // L2 system txs. Tests never exercise the L2 system-tx
+            // path (held_pool empty), so the value only needs to be
+            // a valid key/address; reuse the anvil deployer key + a
+            // synthetic ccm_l2 address (the contract isn't called).
+            ("EEZ_L2_SYSTEM_KEY", ANVIL_KEY_3.to_string()),
+            (
+                "EEZ_CCM_L2_ADDRESS",
+                format!("{:#x}", Address::repeat_byte(0xcc)),
+            ),
+            // Anvil's default chain id (the composer defaults to 1337
+            // which only works against embedded reth's dev chainspec).
+            ("EEZ_L1_CHAIN_ID", "31337".to_string()),
+            // RollupTiming::from_env() is required in composer mode.
+            // L1=2s matches `AnvilConfig::default().block_time_secs`,
+            // L2=1s gives K=2 (the validator's minimum), proof_time
+            // 500ms leaves room before submission_deadline.
+            ("EEZ_L1_BLOCK_TIME_MS", "2000".to_string()),
+            ("EEZ_L2_BLOCK_TIME_MS", "1000".to_string()),
+            ("EEZ_PROOF_TIME_MS", "500".to_string()),
             (
                 "RUST_LOG",
                 std::env::var("EEZ_TEST_LOG").unwrap_or_else(|_| "warn".to_string()),
@@ -633,8 +680,20 @@ impl NodeHandle {
         env: &[(&'static str, String)],
     ) -> Result<Self> {
         let (log_path, log_tempdir) = if let Ok(d) = std::env::var("EEZ_TEST_LOG_DIR") {
-            let p =
-                std::path::PathBuf::from(d).join(format!("eez-node-{}.log", std::process::id()));
+            // Use a per-handle counter + the supplied `name` so multiple
+            // spawns inside one test process (reorg test's c1/c2,
+            // restart test's two boots) get distinct files. The test
+            // process id alone collides between sibling NodeHandles in
+            // the same test (File::create truncates).
+            static SEQ: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = std::path::PathBuf::from(d).join(format!(
+                "eez-node-{}-{}-{}.log",
+                std::process::id(),
+                name,
+                seq
+            ));
             (p, None)
         } else {
             let td = tempfile::tempdir().context("log tempdir")?;

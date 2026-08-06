@@ -667,6 +667,59 @@ where
             };
         }
 
+        // No-EvmComposer postBatch-only path: with `cc_exec_ctx` wired
+        // but no `evm_composer` (no embedded L1), we still need to emit
+        // a postBatch each Sync slot so L1's stored stateRoot tracks L2.
+        // The cross-chain L2 system-tx path is unreachable here (held
+        // pool isn't populated without an EvmComposer to drain through),
+        // so we always take the minimal-postBatch path: empty Sync
+        // block + a `[postBatch]` bundle carrying just the leading
+        // immediate stateDelta. Re-queues anything in `drained` (which
+        // shouldn't happen but is defensive).
+        if let Some(ctx) = self.inner.cc_exec_ctx.as_ref() {
+            if !drained.is_empty() {
+                if let Some(pool) = rollup.held_pool.as_ref() {
+                    pool.push_front_batch(drained);
+                }
+            }
+            return match self
+                .dispatch_minimal_postbatch(
+                    ctx,
+                    rollup_id,
+                    rollup,
+                    &parent_header,
+                    timestamp,
+                    suggested_fee_recipient,
+                )
+                .await
+            {
+                Ok(opt) => {
+                    if opt.is_some() {
+                        event!(
+                            name: "eez.composer.sync_slot.built",
+                            Level::INFO,
+                            rollup_id,
+                            tx_count = 0_usize,
+                            parent_number,
+                            timestamp,
+                            "built empty Sync block (postBatch-only path; no EvmComposer)",
+                        );
+                    }
+                    opt
+                }
+                Err(err) => {
+                    event!(
+                        name: "eez.composer.postbatch_only.failed",
+                        Level::ERROR,
+                        rollup_id,
+                        error = %err,
+                        "postBatch-only dispatch failed; Sequencer will commit empty Sync via fallback",
+                    );
+                    None
+                }
+            };
+        }
+
         let drained_raw_txs: Vec<Bytes> = drained.iter().map(|h| h.raw_tx.clone()).collect();
         match build_sync_block(
             rollup.l2_provider.as_ref(),

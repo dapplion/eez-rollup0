@@ -557,10 +557,17 @@ fn main() -> eyre::Result<()> {
             // CrossChainExecCtx: signer + L2 addresses needed to wrap
             // EvmComposer's `(load_table, execute)` calldata pairs
             // into signed legacy L2 system txs at Sync-slot time.
-            // Constructed only when EvmComposer is constructed —
-            // both are tied to embedded L1 mode.
-            let cc_exec_ctx: Option<Arc<eez_composer::CrossChainExecCtx>> = if evm_composer
-                .is_some()
+            // Also required to drive the postBatch-only path used by
+            // the e2e harness, where there is no embedded L1 and no
+            // EvmComposer but Sync slots still need to emit minimal
+            // postBatch txs so L1's stored stateRoot tracks L2's.
+            // Constructed whenever the required env vars are present,
+            // regardless of whether the EvmComposer was built.
+            let cc_exec_ctx: Option<Arc<eez_composer::CrossChainExecCtx>> = if env::var_os(
+                "EEZ_L2_SYSTEM_KEY",
+            )
+            .is_some()
+                && env::var_os("EEZ_CCM_L2_ADDRESS").is_some()
             {
                 let system_key = env::var("EEZ_L2_SYSTEM_KEY").map_err(|_| {
                     eyre::eyre!("EEZ_L2_SYSTEM_KEY required when EvmComposer is wired")
