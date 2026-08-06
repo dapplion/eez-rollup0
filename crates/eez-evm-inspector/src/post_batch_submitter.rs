@@ -56,8 +56,8 @@
 //!   - `src/EEZ.sol:606-668` (`_verifyProofSystemBatch`).
 //!
 //! [`EvmBatch`]: eez_evm::EvmBatch
-//! [`ProofPlanResolver::resolve`]: eez_protocol::ProofPlanResolver::resolve
-//! [`ProofPlan`]: eez_protocol::ProofPlan
+//! [`ProofPlanResolver::resolve`]: eez_evm::protocol::ProofPlanResolver::resolve
+//! [`ProofPlan`]: eez_evm::protocol::ProofPlan
 //! [`all_per_ps_hashes`]: eez_evm::public_inputs::all_per_ps_hashes
 //! [`EvmProtocol::encode_postbatch`]: eez_evm::EvmProtocol::encode_postbatch
 //! [`EcdsaProofSigner`]: eez_evm::signer::EcdsaProofSigner
@@ -73,8 +73,8 @@ use alloy_sol_types::{SolEvent, sol};
 use eez_evm::public_inputs::{all_per_ps_hashes, entry_hash, lookup_call_hash};
 use eez_evm::signer::{EcdsaProofSigner, SignerError};
 use eez_evm::{EvmBatch, EvmProtocol};
-use eez_protocol::{
-    ChainProtocol, ExecutorError, ProofPlan, ProofPlanInvariantError, ProofPlanResolver, RollupId,
+use eez_evm::protocol::{
+    ExecutorError, ProofPlan, ProofPlanInvariantError, ProofPlanResolver, RollupId,
 };
 
 use eez_evm::types::RollupIdWithProofSystemsSol;
@@ -287,7 +287,7 @@ pub enum PostBatchError {
 #[derive(Debug, Clone)]
 pub struct PostBatchSubmitter<R, P>
 where
-    R: ProofPlanResolver<EvmProtocol>,
+    R: ProofPlanResolver,
     P: Provider<Ethereum>,
 {
     provider: P,
@@ -309,7 +309,7 @@ pub const DEFAULT_RECEIPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl<R, P> PostBatchSubmitter<R, P>
 where
-    R: ProofPlanResolver<EvmProtocol>,
+    R: ProofPlanResolver,
     P: Provider<Ethereum>,
 {
     /// Build a submitter. `poster_address` must match the wallet the
@@ -530,7 +530,7 @@ fn u256_to_u64_checked(v: U256) -> Result<u64, PostBatchError> {
 /// `blobIndices`, and `callData` untouched — those were populated by
 /// `build_batch` (and `blobIndices`/`callData` stay empty in Phase
 /// 09).
-fn populate_proof_carriers(batch: &mut EvmBatch, plan: &ProofPlan<EvmProtocol>) {
+fn populate_proof_carriers(batch: &mut EvmBatch, plan: &ProofPlan) {
     batch.inner.proofSystems = plan.proof_systems.clone();
     batch.inner.rollupIdsWithProofSystems = plan
         .rollup_assignments
@@ -628,7 +628,7 @@ mod tests {
     use eez_evm::types::{
         ExecutionEntrySol, LookupCallSol, ProofSystemBatchPerVerificationEntriesSol, StateDeltaSol,
     };
-    use eez_protocol::{RollupProofAssignment, TimestampAndBlockHash};
+    use eez_evm::protocol::{RollupProofAssignment, TimestampAndBlockHash};
 
     fn entry_with(dest: u64, delta_rids: &[u64]) -> ExecutionEntrySol {
         ExecutionEntrySol {
@@ -740,7 +740,7 @@ mod tests {
         let ps_addr = Address::from_slice(&[0u8; 20]);
         // populate_proof_carriers does NOT validate — that's the
         // resolver's job. We just check the field-by-field copy.
-        let plan = ProofPlan::<EvmProtocol> {
+        let plan = ProofPlan {
             proof_systems: vec![ps_addr],
             rollup_assignments: vec![RollupProofAssignment {
                 rollup_id: RollupId(1),

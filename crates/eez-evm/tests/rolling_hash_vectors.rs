@@ -18,7 +18,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use eez_protocol::rolling_hash::{EntryRollingHash, StaticCallRollingHash};
+use eez_evm::protocol::rolling_hash::{EntryRollingHash, StaticCallRollingHash};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]

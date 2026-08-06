@@ -135,8 +135,8 @@ pub const MAX_BUNDLE_ATTEMPTS: u32 = 3;
 /// evicted before it can enter — and perpetually drop — a bundle.
 /// `false` = TRANSIENT (chain unreachable / provider / transport /
 /// missing data), which a retry may clear → re-queue, don't evict.
-fn sim_error_is_poison(err: &eez_protocol::ComposerError) -> bool {
-    use eez_protocol::{ComposerErrorKind, ExecutorErrorKind};
+fn sim_error_is_poison(err: &eez_evm::protocol::ComposerError) -> bool {
+    use eez_evm::protocol::{ComposerErrorKind, ExecutorErrorKind};
     match err.kind() {
         // Protocol failures = the composition itself is invalid
         // (EmptyCalls, broken chaining, unknown target, bad encoding) —
@@ -192,7 +192,7 @@ struct Inner<L2: BlockReader> {
     /// generic over `EvmProtocol`. `None` when L1 isn't wired (e.g.
     /// standalone / follower modes). When `Some`, `compose_sync_slot`
     /// dispatches each held tx through it to get the
-    /// `Composition<EvmProtocol>` (L2 destination effects + L1
+    /// `Composition` (L2 destination effects + L1
     /// `ExecutionEntry`s).
     evm_composer: Option<eez_evm_inspector::EvmComposer>,
     /// Runtime context (signer + L2 chain config) for wrapping the
@@ -208,7 +208,7 @@ struct Inner<L2: BlockReader> {
     /// is wired (inbound-only / standalone) — outbound txs then evict.
     l2_entry_client: Option<
         Arc<
-            dyn eez_protocol::executor::EntryChainClient<Protocol = eez_evm::EvmProtocol>
+            dyn eez_evm::protocol::executor::EntryChainClient
                 + Send
                 + Sync,
         >,
@@ -249,7 +249,7 @@ where
         cc_exec_ctx: Option<Arc<CrossChainExecCtx>>,
         l2_entry_client: Option<
             Arc<
-                dyn eez_protocol::executor::EntryChainClient<Protocol = eez_evm::EvmProtocol>
+                dyn eez_evm::protocol::executor::EntryChainClient
                     + Send
                     + Sync,
             >,
@@ -1106,7 +1106,7 @@ where
         let mut survivors: Vec<HeldTx> = Vec::with_capacity(drained.len());
         // Inbound survivors' compositions (their `source.batch` = the L1
         // deferred entries) feed `prepare_post_batch_raw`'s merge.
-        let mut survivor_comps: Vec<eez_protocol::Composition<eez_evm::EvmProtocol>> =
+        let mut survivor_comps: Vec<eez_evm::protocol::Composition> =
             Vec::with_capacity(drained.len());
         // Staged, not built inline: system txs are built ONCE post-drain via the
         // canonical `build_cross_chain_sync_pairs` (matches the deriver). pending_out
@@ -1144,7 +1144,7 @@ where
                 };
                 match evm_composer
                     .simulate_and_resolve_recorded_for(
-                        eez_protocol::RollupId(rollup_id),
+                        eez_evm::protocol::RollupId(rollup_id),
                         l2_entry,
                         held.raw_tx.as_ref(),
                     )
@@ -1453,7 +1453,7 @@ where
                     .await;
             }
         };
-        let comp_refs: Vec<&eez_protocol::Composition<eez_evm::EvmProtocol>> =
+        let comp_refs: Vec<&eez_evm::protocol::Composition> =
             survivor_comps.iter().collect();
         // Outbound user txs (the SyncPair user halves) travel in the sync-block
         // DA slot — the deriver can't reconstruct them from the postBatch entries
@@ -1694,7 +1694,7 @@ where
         &self,
         ctx: &CrossChainExecCtx,
         rollup_id: u64,
-        compositions: &[&eez_protocol::Composition<eez_evm::EvmProtocol>],
+        compositions: &[&eez_evm::protocol::Composition],
         parent_header: &reth_primitives_traits::SealedHeader<alloy_consensus::Header>,
         sync_block_state_root: B256,
         outbound_entries: &[eez_evm::types::ExecutionEntrySol],

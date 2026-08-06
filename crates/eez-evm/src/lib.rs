@@ -1,4 +1,4 @@
-//! EVM implementation of `eez_protocol::ChainProtocol` —
+//! EVM implementation of `crate::protocol::ChainProtocol` —
 //! Solidity ABI types, flat action hashing, sequencing machinery, ZK
 //! substrate.
 //!
@@ -80,6 +80,7 @@ pub mod entries;
 pub mod outbound_gate;
 pub mod overlay;
 pub mod proof_plan;
+pub mod protocol;
 pub mod public_inputs;
 pub mod settlement;
 pub mod signer;
@@ -91,10 +92,9 @@ use alloy_primitives::{Address, Bytes, U256};
 /// Re-export `RollupId` so consumers of `entries::OutboundEntry` and the
 /// system-tx builders (e.g. the deriver) can name it without taking a direct
 /// dependency on `eez-protocol`.
-pub use eez_protocol::RollupId;
-use eez_protocol::{
-    ChainProtocol, ConsumesInbound, Delivery, ExecutedAction, Message, ProtocolErrorKind,
-    ProtocolResult, SettlesOutbound,
+pub use crate::protocol::RollupId;
+use crate::protocol::{
+    Delivery, ExecutedAction, Message, ProtocolErrorKind, ProtocolResult,
 };
 
 #[doc(inline)]
@@ -133,19 +133,19 @@ pub use witness::EvmWitness;
 
 // ── Type aliases ────────────────────────────────────────────────
 
-/// Type alias for [`eez_protocol::ExecutedAction`] monomorphized
+/// Type alias for [`crate::protocol::ExecutedAction`] monomorphized
 /// over [`EvmProtocol`]. Convenience for downstream consumers.
-pub type EvmExecutedAction = ExecutedAction<EvmProtocol>;
+pub type EvmExecutedAction = ExecutedAction;
 
-/// Type alias for [`eez_protocol::ExecutionCheckpoint`]
+/// Type alias for [`crate::protocol::ExecutionCheckpoint`]
 /// monomorphized with the EVM overlay + witness types.
 ///
-/// Note: `eez_protocol::ExecutionCheckpoint` derives `Eq`,
+/// Note: `crate::protocol::ExecutionCheckpoint` derives `Eq`,
 /// which requires `O: Eq, W: Eq` at use sites. `EvmOverlay` and
 /// `EvmWitness` are `PartialEq` but NOT `Eq`. `EvmCheckpoint` is
 /// therefore `PartialEq`-only; downstream `Eq`-requiring containers
 /// (e.g. `HashSet<EvmCheckpoint>`) must wrap.
-pub type EvmCheckpoint = eez_protocol::ExecutionCheckpoint<EvmOverlay, EvmWitness>;
+pub type EvmCheckpoint = crate::protocol::ExecutionCheckpoint<EvmOverlay, EvmWitness>;
 
 // ── EvmProtocol ─────────────────────────────────────────────────
 
@@ -156,79 +156,97 @@ pub type EvmCheckpoint = eez_protocol::ExecutionCheckpoint<EvmOverlay, EvmWitnes
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EvmProtocol;
 
-impl ChainProtocol for EvmProtocol {
-    type Address = Address;
-    type Value = U256;
-    type Calldata = Bytes;
-    type Batch = batch::EvmBatch;
-    type Overlay = EvmOverlay;
-    type Witness = EvmWitness;
-    type Dialect = ChainDialect;
-
-    fn build_batch(
+impl EvmProtocol {
+    /// Build the batch for `recorded` cross-chain calls sourced from
+    /// `source_rollup_id`. (Formerly `ChainProtocol::build_batch`.)
+    pub fn build_batch(
         &self,
-        recorded: &[ExecutedAction<Self>],
-        attribution: &eez_protocol::SourceAttribution<'_>,
-        dialect: &Self::Dialect,
+        recorded: &[ExecutedAction],
+        attribution: &crate::protocol::SourceAttribution<'_>,
+        dialect: &ChainDialect,
         source_rollup_id: RollupId,
         raw_tx: &[u8],
-    ) -> ProtocolResult<Self::Batch> {
+    ) -> ProtocolResult<EvmBatch> {
         entries::build_batch(recorded, attribution, dialect, source_rollup_id, raw_tx)
     }
 
-    fn encode_postbatch(&self, batch: &Self::Batch) -> Vec<u8> {
+    /// Encode a `postAndVerifyBatch` calldata payload.
+    pub fn encode_postbatch(&self, batch: &EvmBatch) -> Vec<u8> {
         entries::encode_postbatch(batch)
     }
 
-    fn encode_load_table(&self, batch: &Self::Batch) -> Vec<u8> {
+    /// Encode a `loadExecutionTable` calldata payload.
+    pub fn encode_load_table(&self, batch: &EvmBatch) -> Vec<u8> {
         entries::encode_load_table(batch)
     }
 
-    fn dialect_is_zk_poster(&self, dialect: &Self::Dialect) -> bool {
+    /// Encode the table-loading payload, routing through the poster
+    /// (`postAndVerifyBatch`) for zk-poster dialects or the plain loader
+    /// otherwise. (Formerly the defaulted `ChainProtocol::encode_table_payload`.)
+    pub fn encode_table_payload(&self, batch: &EvmBatch, dialect: &ChainDialect) -> Vec<u8> {
+        if self.dialect_is_zk_poster(dialect) {
+            self.encode_postbatch(batch)
+        } else {
+            self.encode_load_table(batch)
+        }
+    }
+
+    /// Whether `dialect` is the zk-poster (L1-settling) dialect.
+    pub fn dialect_is_zk_poster(&self, dialect: &ChainDialect) -> bool {
         matches!(dialect, ChainDialect::EvmL1Style)
     }
 
-    fn batch_is_empty(&self, batch: &Self::Batch) -> bool {
+    /// Whether `batch` carries no entries.
+    pub fn batch_is_empty(&self, batch: &EvmBatch) -> bool {
         batch.is_empty()
     }
 
-    fn encode_follower_trigger(
+    /// Encode the follower-trigger system tx for a single call.
+    pub fn encode_follower_trigger(
         &self,
-        call: &ExecutedAction<Self>,
+        call: &ExecutedAction,
         source_rollup_id: RollupId,
         raw_tx: &[u8],
-        dialect: &Self::Dialect,
+        dialect: &ChainDialect,
     ) -> Vec<u8> {
         dialect.encode_follower_trigger(call, source_rollup_id, raw_tx)
     }
 
-    fn encode_address(&self, addr: &Address) -> Vec<u8> {
+    /// Encode an address to its canonical byte form.
+    pub fn encode_address(&self, addr: &Address) -> Vec<u8> {
         addr.to_vec()
     }
 
-    fn decode_address(&self, bytes: &[u8]) -> ProtocolResult<Address> {
+    /// Decode an address from its canonical byte form.
+    pub fn decode_address(&self, bytes: &[u8]) -> ProtocolResult<Address> {
         expect_len(bytes, 20, "address")?;
         Ok(Address::from_slice(bytes))
     }
 
-    fn encode_value(&self, val: &U256) -> Vec<u8> {
+    /// Encode a value to big-endian bytes.
+    pub fn encode_value(&self, val: &U256) -> Vec<u8> {
         val.to_be_bytes_vec()
     }
 
-    fn decode_value(&self, bytes: &[u8]) -> ProtocolResult<U256> {
+    /// Decode a value from big-endian bytes.
+    pub fn decode_value(&self, bytes: &[u8]) -> ProtocolResult<U256> {
         expect_len(bytes, 32, "U256")?;
         Ok(U256::from_be_slice(bytes))
     }
 
-    fn encode_calldata(&self, data: &Bytes) -> Vec<u8> {
+    /// Encode calldata to its canonical byte form.
+    pub fn encode_calldata(&self, data: &Bytes) -> Vec<u8> {
         data.to_vec()
     }
 
-    fn decode_calldata(&self, bytes: &[u8]) -> ProtocolResult<Bytes> {
+    /// Decode calldata from its canonical byte form.
+    pub fn decode_calldata(&self, bytes: &[u8]) -> ProtocolResult<Bytes> {
         Ok(Bytes::from(bytes.to_vec()))
     }
 
-    fn message_id(&self, m: &eez_protocol::message::Message<'_, Self>) -> [u8; 32] {
+    /// The single cross-layer message identity `H`. (Formerly
+    /// `ChainProtocol::message_id`.)
+    pub fn message_id(&self, m: &Message<'_>) -> [u8; 32] {
         action::cross_chain_call_hash(
             m.to_rollup,
             *m.to_addr,
@@ -239,20 +257,20 @@ impl ChainProtocol for EvmProtocol {
         )
         .0
     }
-}
 
-impl SettlesOutbound for EvmProtocol {
-    fn build_settlement_batch(
+    /// Build the L1-side executing batch settling outbound `calls`.
+    /// (Formerly `SettlesOutbound::build_settlement_batch`.)
+    pub fn build_settlement_batch(
         &self,
-        calls: &[ExecutedAction<Self>],
+        calls: &[ExecutedAction],
         destination_rollup_id: RollupId,
-    ) -> ProtocolResult<Self::Batch> {
+    ) -> ProtocolResult<EvmBatch> {
         Ok(entries::build_l1_postbatch(calls, destination_rollup_id))
     }
-}
 
-impl ConsumesInbound for EvmProtocol {
-    fn encode_delivery(&self, m: &Message<'_, Self>, d: &Delivery<Self>) -> Vec<u8> {
+    /// Encode the CONSUMER delivery system-tx calldata.
+    /// (Formerly `ConsumesInbound::encode_delivery`.)
+    pub fn encode_delivery(&self, m: &Message<'_>, d: &Delivery) -> Vec<u8> {
         // The consumer L2 mirror entry, then the system-tx calldata — ExecutionEntrySol
         // is constructed and consumed entirely here, never crossing the trait.
         let entry = entries::build_l2_incoming_entry(entries::IncomingEntry {
@@ -282,11 +300,12 @@ impl ConsumesInbound for EvmProtocol {
     // byte-lock oracle (`finalize_source_entry_matches_deferred_view`).
     // The FAILURE branch stays live: settlement-only entry + failed
     // LookupCall is a shape `build_batch` does not emit.
-    fn build_return(
+    /// Build the PRODUCER-RETURN batch. (Formerly `ConsumesInbound::build_return`.)
+    pub fn build_return(
         &self,
-        m: &Message<'_, Self>,
-        d: &Delivery<Self>,
-    ) -> ProtocolResult<Self::Batch> {
+        m: &Message<'_>,
+        d: &Delivery,
+    ) -> ProtocolResult<EvmBatch> {
         let batch = if d.success {
             entries::build_l1_inbound_entry(
                 *m.to_addr,
@@ -309,15 +328,17 @@ impl ConsumesInbound for EvmProtocol {
         Ok(batch)
     }
 
-    fn build_settlement_only(&self, settled_rollup: RollupId) -> Self::Batch {
+    /// Build a settlement-only batch. (Formerly `ConsumesInbound::build_settlement_only`.)
+    pub fn build_settlement_only(&self, settled_rollup: RollupId) -> EvmBatch {
         entries::build_l1_settlement_only(settled_rollup)
     }
 
-    fn build_inbound_target_batch(
+    /// Build the CONSUMER inbound DA-sidecar batch. (Formerly `ConsumesInbound::build_inbound_target_batch`.)
+    pub fn build_inbound_target_batch(
         &self,
-        calls: &[ExecutedAction<Self>],
+        calls: &[ExecutedAction],
         target_rollup_id: RollupId,
-    ) -> ProtocolResult<Self::Batch> {
+    ) -> ProtocolResult<EvmBatch> {
         Ok(entries::build_l1_inbound_sidecar(calls, target_rollup_id))
     }
 }
@@ -364,12 +385,12 @@ mod tests {
     #[test]
     fn message_id_is_the_six_field_hash() {
         use alloy_primitives::{Address, Bytes, U256};
-        use eez_protocol::{RollupId, message::Message};
+        use crate::protocol::{RollupId, message::Message};
         let to_addr = Address::from([0x11; 20]);
         let from_addr = Address::from([0x22; 20]);
         let value = U256::from(7u64);
         let data = Bytes::from(vec![0xab, 0xcd]);
-        let m = Message::<EvmProtocol> {
+        let m = Message {
             from_rollup: RollupId(5),
             from_addr: &from_addr,
             to_rollup: RollupId(9),

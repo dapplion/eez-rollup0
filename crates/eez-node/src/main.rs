@@ -439,7 +439,7 @@ fn main() -> eyre::Result<()> {
             // `None` without an embedded L1 (outbound txs then evict at compose).
             let mut l2_entry_client: Option<
                 Arc<
-                    dyn eez_protocol::executor::EntryChainClient<Protocol = eez_evm::EvmProtocol>
+                    dyn eez_evm::protocol::executor::EntryChainClient
                         + Send
                         + Sync,
                 >,
@@ -451,8 +451,8 @@ fn main() -> eyre::Result<()> {
                     use eez_evm_inspector::{
                         DEFAULT_CCM_GAS_LIMIT, EvmTargetConfig, ProxyLookupConfig,
                     };
-                    use eez_protocol::Composer as ProtocolComposer;
-                    use eez_protocol::rollup_id::RollupId;
+                    use eez_evm::protocol::Composer as ProtocolComposer;
+                    use eez_evm::protocol::rollup_id::RollupId;
 
                     let eez_registry: Address = Address::from_str(&env::var("EEZ_REGISTRY_ADDRESS").map_err(
                         |_| eyre::eyre!("EEZ_REGISTRY_ADDRESS required for EvmComposer (set by deploy.sh)"),
@@ -489,12 +489,12 @@ fn main() -> eyre::Result<()> {
                                 eez_evm::ChainDialect::EvmL1Style,
                             );
                             let entry_view: std::sync::Arc<
-                                dyn eez_protocol::executor::EntryChainClient<Protocol = EvmProtocol>
+                                dyn eez_evm::protocol::executor::EntryChainClient
                                     + Send
                                     + Sync,
                             > = entry_client.clone();
                             let root_view: std::sync::Arc<
-                                dyn eez_protocol::executor::CommittedRootReader<Protocol = EvmProtocol>
+                                dyn eez_evm::protocol::executor::CommittedRootReader
                                     + Send
                                     + Sync,
                             > = entry_client.clone();
@@ -524,12 +524,12 @@ fn main() -> eyre::Result<()> {
                                 eez_evm::ChainDialect::EvmL1Style,
                             );
                             let entry_view: std::sync::Arc<
-                                dyn eez_protocol::executor::EntryChainClient<Protocol = EvmProtocol>
+                                dyn eez_evm::protocol::executor::EntryChainClient
                                     + Send
                                     + Sync,
                             > = entry_client.clone();
                             let root_view: std::sync::Arc<
-                                dyn eez_protocol::executor::CommittedRootReader<Protocol = EvmProtocol>
+                                dyn eez_evm::protocol::executor::CommittedRootReader
                                     + Send
                                     + Sync,
                             > = entry_client.clone();
@@ -550,7 +550,7 @@ fn main() -> eyre::Result<()> {
                         eez_evm::ChainDialect::EvmL2Style,
                     );
                     let l2_follower_view: std::sync::Arc<
-                        dyn eez_protocol::executor::ChainClient<Protocol = EvmProtocol>
+                        dyn eez_evm::protocol::executor::ChainClient
                             + Send
                             + Sync,
                     > = l2_follower;
@@ -568,7 +568,7 @@ fn main() -> eyre::Result<()> {
                         eez_evm::ChainDialect::EvmL2Style,
                     );
                     let l2_entry_view: std::sync::Arc<
-                        dyn eez_protocol::executor::EntryChainClient<Protocol = EvmProtocol>
+                        dyn eez_evm::protocol::executor::EntryChainClient
                             + Send
                             + Sync,
                     > = l2_entry;
@@ -599,7 +599,7 @@ fn main() -> eyre::Result<()> {
                         settles_via_session_root: false,
                     };
 
-                    let composed = ProtocolComposer::<EvmProtocol>::builder(
+                    let composed = ProtocolComposer::builder(
                         EvmProtocol,
                         l1_rollup_id,
                     )

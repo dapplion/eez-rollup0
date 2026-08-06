@@ -1,7 +1,7 @@
 //! Per-chain dialect for entry encoding and CCM-verify batch construction.
 //!
 //! [`ChainDialect`] is the
-//! [`ChainProtocol::Dialect`](eez_protocol::ChainProtocol::Dialect)
+//! [`ChainProtocol::Dialect`](crate::protocol::ChainProtocol::Dialect)
 //! implementation for EVM chains. Two variants distinguish the two
 //! contract surfaces the protocol exposes:
 //!
@@ -11,17 +11,16 @@
 //!   permissionless `executeCrossChainCall` / `executeL2TX`.
 //!
 //! Slot, ABI selection, and emission rules flow through
-//! `TargetConfig<EvmProtocol>`; the runtime composer (Step 7) and
+//! `TargetConfig`; the runtime composer (Step 7) and
 //! inspectors never see `ChainDialect` directly.
 
-use eez_protocol::{ExecutedAction, RollupId};
+use crate::protocol::{ExecutedAction, RollupId};
 
-use crate::EvmProtocol;
 use crate::authorized_proxies::{CCM_AUTHORIZED_PROXIES_SLOT, ROLLUPS_AUTHORIZED_PROXIES_SLOT};
 
 /// Selects the contract ABI and entry-emission rules for one rollup.
 ///
-/// Stored on [`eez_protocol::TargetConfig`] (via
+/// Stored on [`crate::protocol::TargetConfig`] (via
 /// `ChainProtocol::Dialect = ChainDialect`) and read at composition
 /// time to select the correct calldata encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -73,7 +72,7 @@ impl ChainDialect {
     #[must_use]
     pub fn encode_follower_trigger(
         &self,
-        call: &ExecutedAction<EvmProtocol>,
+        call: &ExecutedAction,
         _source_rollup_id: RollupId,
         _raw_tx: &[u8],
     ) -> Vec<u8> {

@@ -7,7 +7,6 @@
 //! `eez-evm` (Step 5).
 #![deny(missing_docs)]
 
-pub mod capabilities;
 pub mod checkpoint;
 pub mod compose;
 pub mod composer;
@@ -16,22 +15,13 @@ pub mod error;
 pub mod executor;
 pub mod message;
 pub mod proof_plan;
-pub mod protocol;
 pub mod rolling_hash;
 pub mod rollup_id;
 pub mod types;
 
-/// Test doubles (`FakeChainClient` / `FakeChainSession`) for unit-testing a
-/// `ChainProtocol` / `ChainClient` impl. Gated by the `testing` feature so
-/// consumers opt in via `features = ["testing"]`; visible to this crate's own
-/// tests without the flag.
-#[cfg(any(test, feature = "testing"))]
-pub mod testing;
 
 mod assertions;
 
-#[doc(inline)]
-pub use capabilities::{ConsumesInbound, SettlesOutbound};
 #[doc(inline)]
 pub use checkpoint::ExecutionCheckpoint;
 #[doc(inline)]
@@ -61,7 +51,6 @@ pub use proof_plan::{
     ProofPlan, ProofPlanInvariantError, ProofPlanResolver, RollupProofAssignment,
     TimestampAndBlockHash,
 };
-pub use protocol::ChainProtocol;
 #[doc(inline)]
 pub use rolling_hash::{
     CALL_BEGIN, CALL_END, EntryRollingHash, NESTED_BEGIN, NESTED_END, StaticCallRollingHash,

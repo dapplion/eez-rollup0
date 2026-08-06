@@ -12,7 +12,6 @@ workspace = true
 
 [dependencies]
 # Protocol + EVM
-eez-protocol.workspace = true
 eez-evm.workspace = true
 
 # Alloy types (Bytes, Address) for inspector calldata/addr handling +

@@ -68,13 +68,12 @@
 
 use alloy_primitives::{B256, Bytes, U256, keccak256};
 use alloy_sol_types::{SolValue, sol};
-use eez_protocol::{
+use crate::protocol::{
     ProofPlan, ProofPlanInvariantError, RollupId, RollupProofAssignment, TimestampAndBlockHash,
 };
 
 use tracing::debug;
 
-use crate::EvmProtocol;
 use crate::batch::EvmBatch;
 use crate::types::{ExecutionEntrySol, LookupCallSol};
 
@@ -200,7 +199,7 @@ fn position_of(k: u64, indices: &[u64]) -> Option<usize> {
 #[must_use]
 pub fn per_ps_public_inputs_hash(
     shared: B256,
-    plan: &ProofPlan<EvmProtocol>,
+    plan: &ProofPlan,
     ps_index_in_global: u64,
 ) -> B256 {
     let mut acc = B256::ZERO;
@@ -246,7 +245,7 @@ pub fn per_ps_public_inputs_hash(
 /// Callers SHOULD have run `plan.check_invariants()` already;
 /// this is belt-and-suspenders.
 pub fn all_per_ps_hashes(
-    plan: &ProofPlan<EvmProtocol>,
+    plan: &ProofPlan,
     entry_hashes: &[B256],
     lookup_call_hashes: &[B256],
     blob_hashes: &[B256],
@@ -340,7 +339,7 @@ pub fn public_inputs_hashes(
         .iter()
         .map(|a| vec![vkey.0; a.proof_system_index.len()])
         .collect();
-    let plan = ProofPlan::<EvmProtocol> {
+    let plan = ProofPlan {
         proof_systems: batch.inner.proofSystems.clone(),
         rollup_assignments,
         per_rollup_context,
@@ -403,7 +402,7 @@ mod tests {
         }
     }
 
-    fn singleton_plan() -> ProofPlan<EvmProtocol> {
+    fn singleton_plan() -> ProofPlan {
         ProofPlan {
             proof_systems: vec![address!("00000000000000000000000000000000000000aa")],
             rollup_assignments: vec![RollupProofAssignment {
@@ -419,7 +418,7 @@ mod tests {
     #[test]
     fn per_ps_hash_with_zero_attesters_uses_zero_acc() {
         // Build a plan where PS 0 attests nothing.
-        let plan = ProofPlan::<EvmProtocol> {
+        let plan = ProofPlan {
             proof_systems: vec![
                 address!("00000000000000000000000000000000000000aa"),
                 address!("00000000000000000000000000000000000000bb"),

@@ -29,9 +29,8 @@ use reth_primitives_traits::SignerRecoverable;
 use reth_revm::{database::StateProviderDatabase, db::State};
 use reth_storage_api::{BlockNumReader, HeaderProvider, StateProvider, StateProviderFactory};
 
-use eez_evm::EvmProtocol;
 use eez_evm_inspector::{OverlayChannelHandle, SessionInspectorFactory, new_overlay_channel};
-use eez_protocol::{
+use eez_evm::protocol::{
     ChainClient, CommittedRootReader, Dispatcher, EntryChainClient, ExecutorError,
     ExecutorErrorKind, ExecutorResult, ProxyLookupConfig, RollupId, TargetBatchSimulation,
     TargetExecutionSession, TargetTransaction,
@@ -60,7 +59,7 @@ pub enum Role {
         /// Contract holding `authorizedProxies` on this chain. For
         /// EvmL1-style followers (the L1 follower in L2-as-entry
         /// topology) this is `EEZ.sol`, allowing the follower to
-        /// serve [`eez_protocol::CommittedRootReader`].
+        /// serve [`eez_evm::protocol::CommittedRootReader`].
         dispatch_address: Address,
     },
 }
@@ -104,7 +103,7 @@ pub struct LocalChainClient<Provider, EvmConfig> {
     role: Role,
     ccm_address: Address,
     /// Per-chain dialect — drives proxy-lookup slot, CCM-verify shape,
-    /// and the [`eez_protocol::CommittedRootReader`] capability
+    /// and the [`eez_evm::protocol::CommittedRootReader`] capability
     /// honestly: only `EvmL1Style` clients actually serve canonical
     /// committed-root reads (the L1 `EEZ.sol` storage layout
     /// `compute_state_root_slot` assumes).
@@ -153,8 +152,8 @@ where
 
     /// Build an entry-role client. Returned as
     /// `Arc<Self>` so the call site can erase it into BOTH
-    /// `Arc<dyn EntryChainClient>` (for [`ComposerBuilder::entry`](eez_protocol::composer::ComposerBuilder::entry))
-    /// AND `Arc<dyn CommittedRootReader>` (for [`ComposerBuilder::root_reader`](eez_protocol::composer::ComposerBuilder::root_reader))
+    /// `Arc<dyn EntryChainClient>` (for [`ComposerBuilder::entry`](eez_evm::protocol::composer::ComposerBuilder::entry))
+    /// AND `Arc<dyn CommittedRootReader>` (for [`ComposerBuilder::root_reader`](eez_evm::protocol::composer::ComposerBuilder::root_reader))
     /// when the entry chain is L1. The two trait views share one
     /// allocation; cheap.
     pub fn new_entry(
@@ -218,7 +217,7 @@ where
     /// not from role — in the L2-as-entry topology an entry uses the
     /// L2 slot. Consumed by source-sim and target-session inspectors
     /// via the shared [`SessionInspectorFactory`].
-    fn proxy_lookup_config(&self) -> ProxyLookupConfig<EvmProtocol> {
+    fn proxy_lookup_config(&self) -> ProxyLookupConfig {
         // Slot derives from dialect (per Codex's design constraint:
         // ChainDialect terminates at config accessors — `LocalChainClient`
         // reads the plain `u8` slot; the dialect itself never crosses
@@ -259,11 +258,10 @@ where
         + 'static,
     EvmConfig: ConfigureEvm<Primitives = EthPrimitives> + Clone + Send + Sync + 'static,
 {
-    type Protocol = EvmProtocol;
 
     async fn begin_execution_session(
         &self,
-    ) -> ExecutorResult<Box<dyn TargetExecutionSession<Protocol = EvmProtocol> + Send>> {
+    ) -> ExecutorResult<Box<dyn TargetExecutionSession + Send>> {
         tracing::debug!(
             rollup_id = %self.rollup_id,
             ccm = %self.ccm_address,
@@ -340,7 +338,7 @@ where
 
     async fn simulate_transactions(
         &self,
-        txs: &[TargetTransaction<EvmProtocol>],
+        txs: &[TargetTransaction],
     ) -> ExecutorResult<TargetBatchSimulation> {
         simulate_local_transactions(&self.provider, txs)
     }
@@ -380,7 +378,7 @@ where
     async fn simulate_source_tx(
         &self,
         raw_tx: Vec<u8>,
-        dispatcher: &mut (dyn Dispatcher<Protocol = EvmProtocol> + Send),
+        dispatcher: &mut (dyn Dispatcher + Send),
     ) -> ExecutorResult<()> {
         use alloy_eips::eip2718::Decodable2718;
         use std::time::Instant;

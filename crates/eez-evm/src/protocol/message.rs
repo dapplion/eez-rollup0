@@ -9,10 +9,8 @@
 //! PROVE INBOUND). "Inbound/outbound" is an L1-centric framing that dissolves
 //! into these roles: L1↔L2 and L2↔L2 differ only in which [`RollupId`] carries
 //! which role, never in code path.
-
-use crate::ChainProtocol;
-use crate::rollup_id::RollupId;
-use crate::types::ExecutedAction;
+use crate::protocol::rollup_id::RollupId;
+use crate::protocol::types::ExecutedAction;
 
 /// The role a chain plays for ONE cross-chain message. Replaces the
 /// "inbound/outbound" axis: it is the PROVE-INBOUND / COMMIT-OUTBOUND split,
@@ -40,22 +38,22 @@ pub enum MessageRole {
 /// 33333). A chain's chain id is a node/admission routing key; the composer
 /// resolves it to the registry id before constructing a `Message` for hashing.
 /// Hashing under the wrong id namespace silently breaks the cross-layer match.
-pub struct Message<'a, P: ChainProtocol + ?Sized> {
+pub struct Message<'a> {
     /// Registry id of the chain that originated the call.
     pub from_rollup: RollupId,
     /// The caller on the source chain.
-    pub from_addr: &'a P::Address,
+    pub from_addr: &'a ::alloy_primitives::Address,
     /// Registry id of the chain the call targets.
     pub to_rollup: RollupId,
     /// The target on the destination chain.
-    pub to_addr: &'a P::Address,
+    pub to_addr: &'a ::alloy_primitives::Address,
     /// Value carried by the call.
-    pub value: &'a P::Value,
+    pub value: &'a ::alloy_primitives::U256,
     /// The call's calldata.
-    pub data: &'a P::Calldata,
+    pub data: &'a ::alloy_primitives::Bytes,
 }
 
-impl<P: ChainProtocol + ?Sized> std::fmt::Debug for Message<'_, P> {
+impl std::fmt::Debug for Message<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Message")
             .field("from_rollup", &self.from_rollup)
@@ -75,22 +73,22 @@ impl<P: ChainProtocol + ?Sized> std::fmt::Debug for Message<'_, P> {
 /// `success` is ground truth recovered by re-execution / rolling-hash matching,
 /// never a producer claim.
 #[derive(Clone, Debug)]
-pub struct Delivery<P: ChainProtocol + ?Sized> {
+pub struct Delivery {
     /// Whether the delivered call succeeded.
     pub success: bool,
     /// The call's result bytes (folded into the consumer's rolling hash and
     /// returned to the originator).
-    pub return_data: P::Calldata,
+    pub return_data: ::alloy_primitives::Bytes,
 }
 
-impl<'a, P: ChainProtocol + ?Sized> Message<'a, P> {
+impl<'a> Message<'a> {
     /// View an [`ExecutedAction`] as the cross-chain message it carries.
     ///
     /// Note the rollup ids come straight from the action's `source_rollup_id` /
     /// `target_rollup_id`; the caller is responsible for those being REGISTRY
     /// ids (see the type-level note) before relying on [`ChainProtocol::message_id`].
     #[must_use]
-    pub fn of(a: &'a ExecutedAction<P>) -> Self {
+    pub fn of(a: &'a ExecutedAction) -> Self {
         Self {
             from_rollup: a.source_rollup_id,
             from_addr: &a.source_address,

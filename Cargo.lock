@@ -3057,7 +3057,6 @@ dependencies = [
  "eez-evm-inspector",
  "eez-l1",
  "eez-payload-codec",
- "eez-protocol",
  "eez-prover",
  "gnosis-primitives",
  "reth-chainspec 2.2.0 (git+https://github.com/paradigmxyz/reth?rev=fd59fd2222b51239abebd9aa234f28b0b5f336eb)",
@@ -3139,12 +3138,13 @@ dependencies = [
  "alloy-transport-http",
  "async-trait",
  "eez-payload-codec",
- "eez-protocol",
+ "hex",
  "k256",
  "reth-ethereum-primitives 2.2.0 (git+https://github.com/paradigmxyz/reth?rev=fd59fd2222b51239abebd9aa234f28b0b5f336eb)",
  "reth-primitives-traits",
  "serde",
  "serde_json",
+ "sha3 0.10.9",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
@@ -3161,7 +3161,6 @@ dependencies = [
  "alloy-sol-types",
  "async-trait",
  "eez-evm",
- "eez-protocol",
  "revm",
  "thiserror 2.0.18",
  "tokio",
@@ -3216,7 +3215,6 @@ dependencies = [
  "eez-evm",
  "eez-evm-inspector",
  "eez-l1",
- "eez-protocol",
  "eez-prover",
  "eyre",
  "gnosis-primitives",
@@ -3263,20 +3261,6 @@ dependencies = [
  "alloy-primitives",
  "alloy-rlp",
  "thiserror 2.0.18",
-]
-
-[[package]]
-name = "eez-protocol"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "hex",
- "serde",
- "serde_json",
- "sha3 0.10.9",
- "thiserror 2.0.18",
- "tokio",
- "tracing",
 ]
 
 [[package]]

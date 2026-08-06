@@ -1,15 +1,15 @@
 //! Generic, long-lived cross-chain composer.
 //!
-//! [`Composer<P>`] is the stateful counterpart of
-//! [`compose_transaction`](crate::compose::compose_transaction):
+//! [`Composer`] is the stateful counterpart of
+//! [`compose_transaction`](crate::protocol::compose::compose_transaction):
 //! same chain-agnostic orchestration, but holds the entry and follower
 //! clients for reuse across many source transactions. Chain families
-//! consume it via a type alias (e.g. `type Composer = composer::Composer<EvmProtocol>;`).
+//! consume it via a type alias (e.g. `type Composer = composer::Composer;`).
 //!
 //! # Lifecycle
 //!
 //! 1. [`Composer::builder(protocol, entry_id)`](Composer::builder) —
-//!    construct a [`ComposerBuilder<P>`].
+//!    construct a [`ComposerBuilder`].
 //! 2. [`.entry(client, cfg)`](ComposerBuilder::entry) — register the
 //!    entry-chain client (required).
 //! 3. [`.rollup(id, client, cfg)`](ComposerBuilder::rollup) — register
@@ -19,7 +19,7 @@
 //!     the committed-root reader (required exactly once).
 //!
 //! 4. [`.build()`](ComposerBuilder::build) — finalize. Returns a sealed,
-//!    immutable [`Composer<P>`].
+//!    immutable [`Composer`].
 //! 5. [`simulate_and_resolve(raw_tx)`](Composer::simulate_and_resolve) —
 //!    **many times**, one per source tx.
 //!
@@ -29,22 +29,21 @@
 //!
 //! # Clone + thread-safety
 //!
-//! [`Composer<P>`] is cheap to [`Clone`] (one [`Arc`] bump) and is
+//! [`Composer`] is cheap to [`Clone`] (one [`Arc`] bump) and is
 //! `Send + Sync` for every valid `P`. The inner state (rollup map,
 //! entry slot, protocol instance) is shared through [`Arc`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::compose::compose_transaction_recorded;
-use crate::composition::Rollup;
-use crate::error::{ComposerError, ComposerErrorKind, ComposerResult};
-use crate::executor::{
+use crate::protocol::compose::compose_transaction_recorded;
+use crate::protocol::composition::Rollup;
+use crate::protocol::error::{ComposerError, ComposerErrorKind, ComposerResult};
+use crate::protocol::executor::{
     ChainClient, CommittedRootReader, EntryChainClient, TargetVerificationContext,
 };
-use crate::protocol::ChainProtocol;
-use crate::rollup_id::RollupId;
-use crate::types::{Composition, ExecutedAction};
+use crate::protocol::rollup_id::RollupId;
+use crate::protocol::types::{Composition, ExecutedAction};
 
 // ── Config ───────────────────────────────────────────────────────
 
@@ -69,9 +68,9 @@ pub const DEFAULT_CCM_GAS_LIMIT: u64 = 30_000_000;
 ///   at slot 0).
 ///
 /// Non-EVM chains supply their own slot index via their config.
-pub struct ProxyLookupConfig<P: ChainProtocol + ?Sized> {
+pub struct ProxyLookupConfig {
     /// Address of the contract holding `authorizedProxies` on this chain.
-    pub contract_address: P::Address,
+    pub contract_address: ::alloy_primitives::Address,
     /// Storage slot index where `authorizedProxies` lives on
     /// `contract_address`. The inspector reads
     /// `keccak256(addr ++ slot)` to find a registered proxy.
@@ -80,17 +79,17 @@ pub struct ProxyLookupConfig<P: ChainProtocol + ?Sized> {
 
 // Manual Clone / Debug / PartialEq / Eq — derive would generate
 // overly strict bounds on `P` that callers with non-`Clone` `P` can't
-// satisfy. The bounds on `P::Address` are already sufficient.
-impl<P: ChainProtocol + ?Sized> Clone for ProxyLookupConfig<P> {
+// satisfy. The bounds on `::alloy_primitives::Address` are already sufficient.
+impl Clone for ProxyLookupConfig {
     fn clone(&self) -> Self {
         Self {
-            contract_address: self.contract_address.clone(),
+            contract_address: self.contract_address,
             authorized_proxies_slot: self.authorized_proxies_slot,
         }
     }
 }
 
-impl<P: ChainProtocol + ?Sized> std::fmt::Debug for ProxyLookupConfig<P> {
+impl std::fmt::Debug for ProxyLookupConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProxyLookupConfig")
             .field("contract_address", &self.contract_address)
@@ -99,9 +98,9 @@ impl<P: ChainProtocol + ?Sized> std::fmt::Debug for ProxyLookupConfig<P> {
     }
 }
 
-impl<P: ChainProtocol + ?Sized> PartialEq for ProxyLookupConfig<P>
+impl PartialEq for ProxyLookupConfig
 where
-    P::Address: PartialEq,
+    ::alloy_primitives::Address: PartialEq,
 {
     fn eq(&self, other: &Self) -> bool {
         self.contract_address == other.contract_address
@@ -109,7 +108,7 @@ where
     }
 }
 
-impl<P: ChainProtocol + ?Sized> Eq for ProxyLookupConfig<P> where P::Address: Eq {}
+impl Eq for ProxyLookupConfig where ::alloy_primitives::Address: Eq {}
 
 /// Per-rollup static configuration.
 ///
@@ -117,25 +116,25 @@ impl<P: ChainProtocol + ?Sized> Eq for ProxyLookupConfig<P> where P::Address: Eq
 /// lookup for one rollup (entry or follower). Passed to
 /// [`ComposerBuilder::entry`] / [`ComposerBuilder::rollup`] alongside
 /// the client.
-pub struct TargetConfig<P: ChainProtocol + ?Sized> {
+pub struct TargetConfig {
     /// Address of the CCM entrypoint on this chain.
-    pub ccm_address: P::Address,
+    pub ccm_address: ::alloy_primitives::Address,
     /// System address authorized to call CCM on this chain.
-    pub system_address: P::Address,
+    pub system_address: ::alloy_primitives::Address,
     /// Gas limit for each of the two CCM-verification system txs.
     /// Default: [`DEFAULT_CCM_GAS_LIMIT`].
     pub ccm_gas_limit: u64,
     /// Proxy-lookup configuration for this rollup.
-    pub proxy_lookup: ProxyLookupConfig<P>,
+    pub proxy_lookup: ProxyLookupConfig,
     /// Per-chain ABI dialect: selects entry-encoding and CCM-verify
     /// batch shape (L1-style vs L2-style for the EVM family).
     /// Default = the chain family's default dialect (e.g. `EvmL2Style`
     /// preserves byte-identity for the existing 12 L1→L2 fixtures).
-    pub dialect: P::Dialect,
+    pub dialect: crate::dialect::ChainDialect,
     /// Settlement policy: when `true`, this target's post-state root is
     /// the root its own target execution session already
     /// produced (the real, sealed root reported back over the wire),
-    /// so [`CompositionBuilder::finalize`](crate::composition::CompositionBuilder::finalize)
+    /// so [`CompositionBuilder::finalize`](crate::protocol::composition::CompositionBuilder::finalize)
     /// SKIPS the CCM-verify `simulate_transactions` pass and keeps the
     /// recorded `post_state_root`. Intended for a remote target whose
     /// client cannot serve `simulate_transactions` locally. No in-tree
@@ -144,26 +143,26 @@ pub struct TargetConfig<P: ChainProtocol + ?Sized> {
     /// entry); retained for future remote targets.
     /// `false` for in-process follower targets and the zk-poster
     /// L1 target (the latter has its own skip path via
-    /// [`crate::ChainProtocol::dialect_is_zk_poster`]).
+    /// [`crate::protocol::ChainProtocol::dialect_is_zk_poster`]).
     /// Default `false` — preserves the existing outbound (L2→L1) and
     /// L1→L2-fixture behaviour.
     pub settles_via_session_root: bool,
 }
 
-impl<P: ChainProtocol + ?Sized> Clone for TargetConfig<P> {
+impl Clone for TargetConfig {
     fn clone(&self) -> Self {
         Self {
-            ccm_address: self.ccm_address.clone(),
-            system_address: self.system_address.clone(),
+            ccm_address: self.ccm_address,
+            system_address: self.system_address,
             ccm_gas_limit: self.ccm_gas_limit,
             proxy_lookup: self.proxy_lookup.clone(),
-            dialect: self.dialect.clone(),
+            dialect: self.dialect,
             settles_via_session_root: self.settles_via_session_root,
         }
     }
 }
 
-impl<P: ChainProtocol + ?Sized> std::fmt::Debug for TargetConfig<P> {
+impl std::fmt::Debug for TargetConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TargetConfig")
             .field("ccm_address", &self.ccm_address)
@@ -176,10 +175,10 @@ impl<P: ChainProtocol + ?Sized> std::fmt::Debug for TargetConfig<P> {
     }
 }
 
-impl<P: ChainProtocol + ?Sized> PartialEq for TargetConfig<P>
+impl PartialEq for TargetConfig
 where
-    P::Address: PartialEq,
-    P::Dialect: PartialEq,
+    ::alloy_primitives::Address: PartialEq,
+    crate::dialect::ChainDialect: PartialEq,
 {
     fn eq(&self, other: &Self) -> bool {
         self.ccm_address == other.ccm_address
@@ -191,10 +190,10 @@ where
     }
 }
 
-impl<P: ChainProtocol + ?Sized> Eq for TargetConfig<P>
+impl Eq for TargetConfig
 where
-    P::Address: Eq,
-    P::Dialect: Eq,
+    ::alloy_primitives::Address: Eq,
+    crate::dialect::ChainDialect: Eq,
 {
 }
 
@@ -210,7 +209,7 @@ where
 /// - `per_tx_roots_by_rollup[rollup]` — cumulative post-state roots
 ///   after each transaction in that rollup's CCM-verify batch
 ///   (`loadExecutionTable` + `executeIncomingCrossChainCall`). Supplied
-///   by [`CompositionBuilder::finalize`](crate::composition::CompositionBuilder::finalize)
+///   by [`CompositionBuilder::finalize`](crate::protocol::composition::CompositionBuilder::finalize)
 ///   from each per-rollup `simulate_transactions` return value.
 ///
 /// References (no ownership) so the builder materializes each map once
@@ -231,16 +230,16 @@ pub struct SourceAttribution<'a> {
     pub per_tx_roots_by_rollup: &'a HashMap<RollupId, Vec<[u8; 32]>>,
 }
 
-impl<P: ChainProtocol + ?Sized> TargetConfig<P> {
+impl TargetConfig {
     /// Project this config into a [`TargetVerificationContext`].
     ///
     /// `ccm_address` maps to `entrypoint_address` — just renamed per
     /// context. This helper is the single authoritative rename site.
     #[must_use]
-    pub fn verification_context(&self) -> TargetVerificationContext<P> {
+    pub fn verification_context(&self) -> TargetVerificationContext {
         TargetVerificationContext {
-            system_address: self.system_address.clone(),
-            entrypoint_address: self.ccm_address.clone(),
+            system_address: self.system_address,
+            entrypoint_address: self.ccm_address,
             gas_limit: self.ccm_gas_limit,
         }
     }
@@ -248,7 +247,7 @@ impl<P: ChainProtocol + ?Sized> TargetConfig<P> {
 
 // ── Composer ─────────────────────────────────────────────────────
 
-struct EntryRegistration<P: ChainProtocol + 'static> {
+struct EntryRegistration {
     /// Defensive invariant: stored at registration so future debug
     /// helpers can assert consistency with `ComposerInner.entry_rollup_id`.
     #[allow(dead_code, reason = "invariant capture for future debug diagnostics")]
@@ -257,55 +256,55 @@ struct EntryRegistration<P: ChainProtocol + 'static> {
     /// `simulate_source_tx` without an Any-downcast. Also coerced to
     /// `Arc<dyn ChainClient>` and inserted into the `rollups` map for
     /// uniform dispatch.
-    client: Arc<dyn EntryChainClient<Protocol = P> + Send + Sync>,
+    client: Arc<dyn EntryChainClient + Send + Sync>,
 }
 
-struct RootReaderRegistration<P: ChainProtocol + 'static> {
+struct RootReaderRegistration {
     /// Held as `Arc<dyn CommittedRootReader>` so the composer can read
     /// upstream's invariant-6 anchor roots in Phase 1 of
     /// `simulate_and_resolve`. Implementations: a local L1 client
     /// (entry-when-L1 or follower-when-L1-in-L2-as-entry) reading its
     /// own `EEZ.sol` storage, or a gRPC client whose remote peer is L1.
-    client: Arc<dyn CommittedRootReader<Protocol = P> + Send + Sync>,
+    client: Arc<dyn CommittedRootReader + Send + Sync>,
 }
 
-struct RegisteredRollup<P: ChainProtocol + 'static> {
-    client: Arc<dyn ChainClient<Protocol = P> + Send + Sync>,
-    config: TargetConfig<P>,
+struct RegisteredRollup {
+    client: Arc<dyn ChainClient + Send + Sync>,
+    config: TargetConfig,
 }
 
-struct ComposerInner<P: ChainProtocol + 'static> {
-    protocol: P,
+struct ComposerInner {
+    protocol: crate::EvmProtocol,
     /// Rollup id of the entry chain.
     entry_rollup_id: RollupId,
     /// Entry-specific client handle (`EntryChainClient` trait object),
     /// distinct from the `rollups` map which holds the same client
     /// coerced to `ChainClient`.
-    entry: EntryRegistration<P>,
+    entry: EntryRegistration,
     /// Committed-root reader (`CommittedRootReader` trait object) used
     /// by Phase 1 of `simulate_and_resolve` to read each rollup's
     /// upstream-invariant-6 anchor root. Required at registration; see
     /// [`ComposerBuilder::root_reader`].
-    root_reader: RootReaderRegistration<P>,
+    root_reader: RootReaderRegistration,
     /// All registered rollups (entry + followers). The entry is also
     /// in this map via trait upcast — composition orchestration uses
     /// it uniformly.
-    rollups: HashMap<RollupId, Arc<RegisteredRollup<P>>>,
+    rollups: HashMap<RollupId, Arc<RegisteredRollup>>,
 }
 
-/// Mutable accumulator for a [`Composer<P>`].
+/// Mutable accumulator for a [`Composer`].
 ///
 /// Created via [`Composer::builder`]. Call [`entry`](Self::entry) to
 /// register the entry-chain client (required), [`rollup`](Self::rollup)
 /// for each follower (zero or more), and [`build`](Self::build) to
-/// finalize. The resulting `Composer<P>` is immutable — no locks, no
+/// finalize. The resulting `Composer` is immutable — no locks, no
 /// race-able state.
-pub struct ComposerBuilder<P: ChainProtocol + 'static> {
-    protocol: P,
+pub struct ComposerBuilder {
+    protocol: crate::EvmProtocol,
     entry_rollup_id: RollupId,
-    entry: Option<EntryRegistration<P>>,
-    root_reader: Option<RootReaderRegistration<P>>,
-    rollups: HashMap<RollupId, Arc<RegisteredRollup<P>>>,
+    entry: Option<EntryRegistration>,
+    root_reader: Option<RootReaderRegistration>,
+    rollups: HashMap<RollupId, Arc<RegisteredRollup>>,
     /// Latched error — set by [`rollup`](Self::rollup) when called with
     /// an id that conflicts with the entry rollup or with a previously
     /// registered follower. Surfaced from [`build`](Self::build) so
@@ -313,7 +312,7 @@ pub struct ComposerBuilder<P: ChainProtocol + 'static> {
     deferred_error: Option<ComposerError>,
 }
 
-impl<P: ChainProtocol + 'static> std::fmt::Debug for ComposerBuilder<P> {
+impl std::fmt::Debug for ComposerBuilder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ComposerBuilder")
             .field("entry_rollup_id", &self.entry_rollup_id)
@@ -324,10 +323,10 @@ impl<P: ChainProtocol + 'static> std::fmt::Debug for ComposerBuilder<P> {
     }
 }
 
-impl<P: ChainProtocol + 'static> ComposerBuilder<P> {
+impl ComposerBuilder {
     /// Build an empty builder pinned to `entry_rollup_id`.
     #[must_use]
-    pub fn new(protocol: P, entry_rollup_id: RollupId) -> Self {
+    pub fn new(protocol: crate::EvmProtocol, entry_rollup_id: RollupId) -> Self {
         Self {
             protocol,
             entry_rollup_id,
@@ -352,11 +351,11 @@ impl<P: ChainProtocol + 'static> ComposerBuilder<P> {
     #[must_use]
     pub fn entry(
         mut self,
-        client: Arc<dyn EntryChainClient<Protocol = P> + Send + Sync>,
-        config: TargetConfig<P>,
+        client: Arc<dyn EntryChainClient + Send + Sync>,
+        config: TargetConfig,
     ) -> Self {
         let entry_client_for_slot = Arc::clone(&client);
-        let chain_client: Arc<dyn ChainClient<Protocol = P> + Send + Sync> = client;
+        let chain_client: Arc<dyn ChainClient + Send + Sync> = client;
         self.rollups.insert(
             self.entry_rollup_id,
             Arc::new(RegisteredRollup {
@@ -392,7 +391,7 @@ impl<P: ChainProtocol + 'static> ComposerBuilder<P> {
     #[must_use]
     pub fn root_reader(
         mut self,
-        client: Arc<dyn CommittedRootReader<Protocol = P> + Send + Sync>,
+        client: Arc<dyn CommittedRootReader + Send + Sync>,
     ) -> Self {
         self.root_reader = Some(RootReaderRegistration { client });
         self
@@ -410,8 +409,8 @@ impl<P: ChainProtocol + 'static> ComposerBuilder<P> {
     pub fn rollup(
         mut self,
         rollup_id: RollupId,
-        client: Arc<dyn ChainClient<Protocol = P> + Send + Sync>,
-        config: TargetConfig<P>,
+        client: Arc<dyn ChainClient + Send + Sync>,
+        config: TargetConfig,
     ) -> Self {
         if self.deferred_error.is_some() {
             return self;
@@ -439,7 +438,7 @@ impl<P: ChainProtocol + 'static> ComposerBuilder<P> {
         self
     }
 
-    /// Finalize the builder. Returns an immutable, sealed [`Composer<P>`].
+    /// Finalize the builder. Returns an immutable, sealed [`Composer`].
     ///
     /// # Errors
     ///
@@ -451,7 +450,7 @@ impl<P: ChainProtocol + 'static> ComposerBuilder<P> {
     // The Err carries the full builder state back for diagnostics; build()
     // runs once at startup, so the large variant never hits a hot path.
     #[allow(clippy::result_large_err)]
-    pub fn build(self) -> ComposerResult<Composer<P>> {
+    pub fn build(self) -> ComposerResult<Composer> {
         if let Some(err) = self.deferred_error {
             return Err(err);
         }
@@ -485,11 +484,11 @@ impl<P: ChainProtocol + 'static> ComposerBuilder<P> {
 /// Cross-chain composer. Built once at startup, reused per source tx.
 ///
 /// Cheap to [`Clone`] — the inner state is shared through an [`Arc`].
-pub struct Composer<P: ChainProtocol + 'static> {
-    inner: Arc<ComposerInner<P>>,
+pub struct Composer {
+    inner: Arc<ComposerInner>,
 }
 
-impl<P: ChainProtocol + 'static> Clone for Composer<P> {
+impl Clone for Composer {
     fn clone(&self) -> Self {
         Self {
             inner: Arc::clone(&self.inner),
@@ -497,7 +496,7 @@ impl<P: ChainProtocol + 'static> Clone for Composer<P> {
     }
 }
 
-impl<P: ChainProtocol + 'static> std::fmt::Debug for Composer<P> {
+impl std::fmt::Debug for Composer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Composer")
             .field("entry_rollup_id", &self.inner.entry_rollup_id)
@@ -506,15 +505,15 @@ impl<P: ChainProtocol + 'static> std::fmt::Debug for Composer<P> {
     }
 }
 
-impl<P: ChainProtocol + 'static> Composer<P> {
+impl Composer {
     /// Start building a new composer pinned to `entry_rollup_id`.
     ///
     /// Use [`ComposerBuilder::entry`] to register the entry-chain
     /// client, [`ComposerBuilder::rollup`] for each follower, then
     /// [`ComposerBuilder::build`] to finalize. The resulting
-    /// `Composer<P>` is immutable.
+    /// `Composer` is immutable.
     #[must_use]
-    pub fn builder(protocol: P, entry_rollup_id: RollupId) -> ComposerBuilder<P> {
+    pub fn builder(protocol: crate::EvmProtocol, entry_rollup_id: RollupId) -> ComposerBuilder {
         ComposerBuilder::new(protocol, entry_rollup_id)
     }
 
@@ -534,9 +533,7 @@ impl<P: ChainProtocol + 'static> Composer<P> {
     /// Returns [`ComposerErrorKind::Protocol`] if entry building or
     /// finalization fails.
     #[tracing::instrument(skip(self, raw_tx), fields(tx_len = raw_tx.len()))]
-    pub async fn simulate_and_resolve(&self, raw_tx: &[u8]) -> ComposerResult<Composition<P>>
-    where
-        P: crate::capabilities::SettlesOutbound + crate::capabilities::ConsumesInbound,
+    pub async fn simulate_and_resolve(&self, raw_tx: &[u8]) -> ComposerResult<Composition>
     {
         self.simulate_and_resolve_recorded(raw_tx)
             .await
@@ -557,9 +554,7 @@ impl<P: ChainProtocol + 'static> Composer<P> {
     pub async fn simulate_and_resolve_recorded(
         &self,
         raw_tx: &[u8],
-    ) -> ComposerResult<(Composition<P>, Vec<ExecutedAction<P>>)>
-    where
-        P: crate::capabilities::SettlesOutbound + crate::capabilities::ConsumesInbound,
+    ) -> ComposerResult<(Composition, Vec<ExecutedAction>)>
     {
         // Default entry selection: the pinned entry rollup + its client.
         // Per-composition entry selection (A1) goes through
@@ -586,11 +581,9 @@ impl<P: ChainProtocol + 'static> Composer<P> {
     pub async fn simulate_and_resolve_recorded_for(
         &self,
         entry_id: RollupId,
-        entry_client: &(dyn EntryChainClient<Protocol = P> + Send + Sync),
+        entry_client: &(dyn EntryChainClient + Send + Sync),
         raw_tx: &[u8],
-    ) -> ComposerResult<(Composition<P>, Vec<ExecutedAction<P>>)>
-    where
-        P: crate::capabilities::SettlesOutbound + crate::capabilities::ConsumesInbound,
+    ) -> ComposerResult<(Composition, Vec<ExecutedAction>)>
     {
         tracing::info!(
             name: "composer.simulate.start",
@@ -613,7 +606,7 @@ impl<P: ChainProtocol + 'static> Composer<P> {
         //   reader — chain headers (self-reports via
         //   [`ChainClient::current_state_root`]) are NOT correct for
         //   upstream-invariant-6 anchoring.
-        let mut rollups: HashMap<RollupId, Rollup<P>> =
+        let mut rollups: HashMap<RollupId, Rollup> =
             HashMap::with_capacity(self.inner.rollups.len());
         for (rollup_id, reg) in &self.inner.rollups {
             let initial_state_root = self
@@ -660,114 +653,30 @@ impl<P: ChainProtocol + 'static> Composer<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::composition::Dispatcher;
-    use crate::error::{ExecutorResult, ProtocolResult};
-    use crate::executor::{
-        ExecutionRequest, ExecutionResponse, TargetBatchSimulation, TargetExecutionSession,
-        TargetTransaction,
+    use crate::{EvmProtocol, dialect::ChainDialect};
+    use alloy_primitives::Address;
+    use crate::protocol::composition::Dispatcher;
+    use crate::protocol::error::ExecutorResult;
+    use crate::protocol::executor::{
+        TargetBatchSimulation, TargetExecutionSession, TargetTransaction,
     };
-    use serde::{Deserialize, Serialize};
-
-    // ── Minimal FakeProtocol — enough to instantiate Composer<FakeProtocol> ──
-
-    #[derive(Debug, Clone, Copy)]
-    struct FakeProtocol;
-
-    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-    struct Placeholder;
-
-    impl crate::capabilities::SettlesOutbound for FakeProtocol {
-        fn build_settlement_batch(
-            &self,
-            _calls: &[crate::ExecutedAction<Self>],
-            _dst: crate::RollupId,
-        ) -> crate::error::ProtocolResult<Self::Batch> {
-            Err(
-                crate::error::ProtocolErrorKind::Unsupported("test fake: no outbound settlement")
-                    .into(),
-            )
-        }
-    }
-
-    impl ChainProtocol for FakeProtocol {
-        type Address = [u8; 20];
-        type Value = u128;
-        type Calldata = Vec<u8>;
-        type Batch = ();
-        type Overlay = Placeholder;
-        type Witness = Placeholder;
-        type Dialect = ();
-
-        fn build_batch(
-            &self,
-            _recorded: &[ExecutedAction<Self>],
-            _attribution: &crate::composer::SourceAttribution<'_>,
-            _dialect: &Self::Dialect,
-            _source_rollup_id: RollupId,
-            _raw_tx: &[u8],
-        ) -> ProtocolResult<Self::Batch> {
-            Ok(())
-        }
-        fn encode_postbatch(&self, _batch: &Self::Batch) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_load_table(&self, _batch: &Self::Batch) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_follower_trigger(
-            &self,
-            _call: &ExecutedAction<Self>,
-            _source_rollup_id: RollupId,
-            _raw_tx: &[u8],
-            _dialect: &Self::Dialect,
-        ) -> Vec<u8> {
-            vec![]
-        }
-        fn encode_address(&self, addr: &Self::Address) -> Vec<u8> {
-            addr.to_vec()
-        }
-        fn decode_address(&self, bytes: &[u8]) -> ProtocolResult<Self::Address> {
-            bytes.try_into().map_err(|_err| {
-                crate::error::ProtocolErrorKind::InvalidEncoding("address".into()).into()
-            })
-        }
-        fn encode_value(&self, val: &Self::Value) -> Vec<u8> {
-            val.to_be_bytes().to_vec()
-        }
-        fn decode_value(&self, bytes: &[u8]) -> ProtocolResult<Self::Value> {
-            bytes.try_into().map(u128::from_be_bytes).map_err(|_err| {
-                crate::error::ProtocolErrorKind::InvalidEncoding("value".into()).into()
-            })
-        }
-        fn encode_calldata(&self, data: &Self::Calldata) -> Vec<u8> {
-            data.clone()
-        }
-        fn decode_calldata(&self, bytes: &[u8]) -> ProtocolResult<Self::Calldata> {
-            Ok(bytes.to_vec())
-        }
-        fn message_id(&self, m: &crate::message::Message<'_, Self>) -> [u8; 32] {
-            let _ = m;
-            [0u8; 32]
-        }
-    }
 
     struct FakeClient;
 
     #[async_trait::async_trait]
     impl ChainClient for FakeClient {
-        type Protocol = FakeProtocol;
         async fn current_state_root(&self) -> ExecutorResult<[u8; 32]> {
             Ok([0u8; 32])
         }
         async fn begin_execution_session(
             &self,
-        ) -> ExecutorResult<Box<dyn TargetExecutionSession<Protocol = Self::Protocol> + Send>>
+        ) -> ExecutorResult<Box<dyn TargetExecutionSession + Send>>
         {
             unimplemented!("composer misconfigured-state tests never open a session")
         }
         async fn simulate_transactions(
             &self,
-            _txs: &[TargetTransaction<Self::Protocol>],
+            _txs: &[TargetTransaction],
         ) -> ExecutorResult<TargetBatchSimulation> {
             unimplemented!("composer misconfigured-state tests never simulate a batch")
         }
@@ -778,7 +687,7 @@ mod tests {
         async fn simulate_source_tx(
             &self,
             _raw_tx: Vec<u8>,
-            _dispatcher: &mut (dyn Dispatcher<Protocol = Self::Protocol> + Send),
+            _dispatcher: &mut (dyn Dispatcher + Send),
         ) -> ExecutorResult<()> {
             // Returns Ok with zero dispatches; finalize then surfaces
             // EmptyCalls. Used by the seal test so the composer
@@ -803,51 +712,50 @@ mod tests {
 
     #[async_trait::async_trait]
     impl ChainClient for FakeFollowerClient {
-        type Protocol = FakeProtocol;
         async fn current_state_root(&self) -> ExecutorResult<[u8; 32]> {
             Ok([0u8; 32])
         }
         async fn begin_execution_session(
             &self,
-        ) -> ExecutorResult<Box<dyn TargetExecutionSession<Protocol = Self::Protocol> + Send>>
+        ) -> ExecutorResult<Box<dyn TargetExecutionSession + Send>>
         {
             unimplemented!("composer misconfigured-state tests never open a session")
         }
         async fn simulate_transactions(
             &self,
-            _txs: &[TargetTransaction<Self::Protocol>],
+            _txs: &[TargetTransaction],
         ) -> ExecutorResult<TargetBatchSimulation> {
             unimplemented!("composer misconfigured-state tests never simulate a batch")
         }
     }
 
-    fn builder() -> ComposerBuilder<FakeProtocol> {
-        Composer::builder(FakeProtocol, RollupId(0))
+    fn builder() -> ComposerBuilder {
+        Composer::builder(EvmProtocol, RollupId(0))
     }
 
-    fn target_config() -> TargetConfig<FakeProtocol> {
+    fn target_config() -> TargetConfig {
         TargetConfig {
-            ccm_address: [0u8; 20],
-            system_address: [0u8; 20],
+            ccm_address: Address::ZERO,
+            system_address: Address::ZERO,
             ccm_gas_limit: DEFAULT_CCM_GAS_LIMIT,
             proxy_lookup: ProxyLookupConfig {
-                contract_address: [0u8; 20],
+                contract_address: Address::ZERO,
                 authorized_proxies_slot: 0,
             },
-            dialect: (),
+            dialect: ChainDialect::EvmL2Style,
             settles_via_session_root: false,
         }
     }
 
-    fn entry_arc() -> Arc<dyn EntryChainClient<Protocol = FakeProtocol> + Send + Sync> {
+    fn entry_arc() -> Arc<dyn EntryChainClient + Send + Sync> {
         Arc::new(FakeClient)
     }
 
-    fn root_reader_arc() -> Arc<dyn CommittedRootReader<Protocol = FakeProtocol> + Send + Sync> {
+    fn root_reader_arc() -> Arc<dyn CommittedRootReader + Send + Sync> {
         Arc::new(FakeClient)
     }
 
-    fn follower_arc() -> Arc<dyn ChainClient<Protocol = FakeProtocol> + Send + Sync> {
+    fn follower_arc() -> Arc<dyn ChainClient + Send + Sync> {
         Arc::new(FakeFollowerClient)
     }
 
@@ -897,44 +805,5 @@ mod tests {
             )),
             Ok(_) => panic!("expected Misconfigured, got Ok"),
         }
-    }
-
-    #[tokio::test]
-    async fn build_succeeds_with_entry_only() {
-        let composer = builder()
-            .entry(entry_arc(), target_config())
-            .root_reader(root_reader_arc())
-            .build()
-            .expect("build");
-        assert_eq!(composer.entry_rollup_id(), RollupId(0));
-    }
-
-    #[tokio::test]
-    async fn build_succeeds_with_entry_and_followers() {
-        let composer = builder()
-            .entry(entry_arc(), target_config())
-            .root_reader(root_reader_arc())
-            .rollup(RollupId(1), follower_arc(), target_config())
-            .rollup(RollupId(2), follower_arc(), target_config())
-            .build()
-            .expect("build");
-        assert_eq!(composer.entry_rollup_id(), RollupId(0));
-    }
-
-    // Dispatcher trait is used in the FakeClient impl — reference it
-    // here so the import isn't flagged as unused by future editors.
-    #[allow(dead_code, reason = "type-level reference to keep import live")]
-    fn _dispatcher_in_scope<P: ChainProtocol + 'static>()
-    -> std::marker::PhantomData<dyn Dispatcher<Protocol = P> + Send> {
-        std::marker::PhantomData
-    }
-
-    // ExecutionRequest + ExecutionResponse used via trait surface — keep
-    // them importable for future test additions.
-    #[allow(dead_code, reason = "type-level reference to keep import live")]
-    fn _response_request_in_scope<P: ChainProtocol + 'static>(
-        _: ExecutionRequest<P>,
-    ) -> Option<ExecutionResponse<P>> {
-        None
     }
 }

@@ -25,7 +25,7 @@ use std::str::FromStr;
 
 use alloy_primitives::{Address, B256, Bytes, U256, hex};
 use eez_evm::action::cross_chain_call_hash;
-use eez_protocol::RollupId;
+use eez_evm::protocol::RollupId;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]

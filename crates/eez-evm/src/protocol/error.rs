@@ -8,7 +8,7 @@
 //! # Hierarchy (wrapping direction)
 //!
 //! ```text
-//!   ComposerError                ← public face of Composer<P>
+//!   ComposerError                ← public face of Composer
 //!       ├─ ComposerErrorKind::Protocol(ProtocolError)
 //!       ├─ ComposerErrorKind::Executor(ExecutorError)
 //!       ├─ ComposerErrorKind::AlreadyRegistered { .. }     ← lifecycle
@@ -138,7 +138,7 @@ pub enum ProtocolErrorKind {
     #[error("recorded call targets rollup {got}, which has no registered target plan")]
     UnknownTarget {
         /// The unknown rollup ID.
-        got: crate::rollup_id::RollupId,
+        got: crate::protocol::rollup_id::RollupId,
     },
     /// Byte-level decoding of a chain-specific field (address, value,
     /// calldata) failed.
@@ -146,7 +146,7 @@ pub enum ProtocolErrorKind {
     InvalidEncoding(String),
     /// A protocol capability was invoked that this chain family does not
     /// implement — e.g. a
-    /// [`SettlesOutbound::build_settlement_batch`](crate::capabilities::SettlesOutbound::build_settlement_batch)
+    /// [`SettlesOutbound::build_settlement_batch`](crate::protocol::capabilities::SettlesOutbound::build_settlement_batch)
     /// impl that cannot actually settle outbound. Today only the
     /// in-tree test fakes construct this variant.
     #[error("unsupported protocol operation: {0}")]
@@ -254,7 +254,7 @@ pub enum ExecutorErrorKind {
     /// Architecturally disallowed; L1→L2→L1 (re-entry through the
     /// entry rollup) IS valid and is handled inline by the EVM
     /// inspector via the overlay path. Raised by
-    /// [`Dispatcher::dispatch_call`](crate::Dispatcher::dispatch_call)'s
+    /// [`Dispatcher::dispatch_call`](crate::protocol::Dispatcher::dispatch_call)'s
     /// guard.
     #[error(
         "invalid re-entry: caller rollup {caller} attempted to dispatch to same rollup {target} \
@@ -262,9 +262,9 @@ pub enum ExecutorErrorKind {
     )]
     InvalidReentry {
         /// Rollup whose inspector issued the dispatch.
-        caller: crate::rollup_id::RollupId,
+        caller: crate::protocol::rollup_id::RollupId,
         /// Requested target rollup (equal to `caller`, not the entry).
-        target: crate::rollup_id::RollupId,
+        target: crate::protocol::rollup_id::RollupId,
     },
 }
 
@@ -325,7 +325,7 @@ pub type CompositionResult<T> = Result<T, CompositionError>;
 // ── ComposerError ────────────────────────────────────────────────
 
 error_struct! {
-    /// Errors from the generic [`Composer`](crate::Composer) orchestrator.
+    /// Errors from the generic [`Composer`](crate::protocol::Composer) orchestrator.
     ///
     /// Wraps the composition error family plus composer-specific
     /// lifecycle failures (already-registered source/target, missing

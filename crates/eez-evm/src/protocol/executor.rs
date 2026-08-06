@@ -5,7 +5,7 @@
 //! [`EntryChainClient`] (extends `ChainClient`; only the rollup
 //! designated as composition entry implements it). Nested cross-chain
 //! dispatch goes through the separate [`Dispatcher`] trait in
-//! [`crate::composition`], decoupling "who runs the session" from "who
+//! [`crate::protocol::composition`], decoupling "who runs the session" from "who
 //! routes proxy-call dispatches."
 //!
 //! All three traits are `#[async_trait]` — one heap allocation per call
@@ -46,41 +46,40 @@
 //!
 //! Follower clients (gRPC peers, non-entry local clients) implement
 //! `ChainClient` only. Attempting to register a non-entry client via
-//! [`ComposerBuilder::entry`](crate::composer::ComposerBuilder::entry)
+//! [`ComposerBuilder::entry`](crate::protocol::composer::ComposerBuilder::entry)
 //! fails to compile because the bound requires `EntryChainClient`.
 //!
 //! Trait-object safety requires constraining the associated `Protocol`
 //! type at the use site:
 //!
 //! ```ignore
-//! let entry: Arc<dyn EntryChainClient<Protocol = EvmProtocol>>   = /* ... */;
-//! let peer:  Arc<dyn ChainClient<Protocol = EvmProtocol>>        = /* ... */;
+//! let entry: Arc<dyn EntryChainClient>   = /* ... */;
+//! let peer:  Arc<dyn ChainClient>        = /* ... */;
 //! ```
 
-use crate::checkpoint::ExecutionCheckpoint;
-use crate::composition::Dispatcher;
-use crate::error::ExecutorResult;
+use crate::protocol::checkpoint::ExecutionCheckpoint;
+use crate::protocol::composition::Dispatcher;
+use crate::protocol::error::ExecutorResult;
 #[allow(
     unused_imports,
     reason = "ExecutorError / its Kind enum used in rustdoc intra-doc links"
 )]
-use crate::error::{ExecutorError, ExecutorErrorKind};
-use crate::protocol::ChainProtocol;
-use crate::rollup_id::RollupId;
-use crate::types::ExecutionOutcome;
+use crate::protocol::error::{ExecutorError, ExecutorErrorKind};
+use crate::protocol::rollup_id::RollupId;
+use crate::protocol::types::ExecutionOutcome;
 
 /// Request for a single cross-chain execution on the target chain.
 #[derive(Debug, Clone)]
-pub struct ExecutionRequest<P: ChainProtocol + ?Sized> {
+pub struct ExecutionRequest {
     /// Contract the target-chain call lands on. Spec: `Action.targetAddress`.
-    pub target_address: P::Address,
+    pub target_address: ::alloy_primitives::Address,
     /// Encoded calldata for the target-chain call. Spec: `Action.data`.
-    pub data: P::Calldata,
+    pub data: ::alloy_primitives::Bytes,
     /// Native value sent with the call. Spec: `Action.value`.
-    pub value: P::Value,
+    pub value: ::alloy_primitives::U256,
     /// Original caller on the source chain — becomes `msg.sender` in the
     /// target invocation. Spec: `Action.sourceAddress`.
-    pub source_address: P::Address,
+    pub source_address: ::alloy_primitives::Address,
     /// Rollup ID of the source chain; used for routing and action-hash
     /// derivation. Spec: `Action.sourceRollupId`.
     pub source_rollup_id: RollupId,
@@ -88,20 +87,20 @@ pub struct ExecutionRequest<P: ChainProtocol + ?Sized> {
 
 /// Full executor response: lean outcome + checkpoint for continuation/proving.
 #[derive(Clone)]
-pub struct ExecutionResponse<P: ChainProtocol + ?Sized> {
+pub struct ExecutionResponse {
     /// Lean result used to synthesize the source-side call's return
     /// value for the source transaction that triggered it.
     pub outcome: ExecutionOutcome,
     /// Accumulated state (overlay + optional witness) for continuation
     /// across calls and for proof-system handoff.
-    pub checkpoint: ProtocolCheckpoint<P>,
+    pub checkpoint: ProtocolCheckpoint,
 }
 
 // Manual Debug: `ChainProtocol::Overlay` / `Witness` do not require
 // `Debug`, so derive can't generate an impl. Also intentional: print
 // a placeholder for `checkpoint` — real checkpoints are large
 // (overlay + witness state) and would flood logs.
-impl<P: ChainProtocol + ?Sized> std::fmt::Debug for ExecutionResponse<P> {
+impl std::fmt::Debug for ExecutionResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExecutionResponse")
             .field("outcome", &self.outcome)
@@ -111,22 +110,22 @@ impl<P: ChainProtocol + ?Sized> std::fmt::Debug for ExecutionResponse<P> {
 }
 
 /// Checkpoint type for a concrete chain protocol.
-pub type ProtocolCheckpoint<P> =
-    ExecutionCheckpoint<<P as ChainProtocol>::Overlay, <P as ChainProtocol>::Witness>;
+pub type ProtocolCheckpoint =
+    ExecutionCheckpoint<crate::overlay::EvmOverlay, crate::witness::EvmWitness>;
 
 /// One target-chain transaction for batch simulation.
 ///
 /// This is owned rather than borrowed so it maps cleanly to future transport
 /// implementations. Local reth-backed clients can still execute it in-process.
-pub struct TargetTransaction<P: ChainProtocol + ?Sized> {
+pub struct TargetTransaction {
     /// Address to set as `msg.sender` in the simulation.
-    pub caller: P::Address,
+    pub caller: ::alloy_primitives::Address,
     /// Contract the call lands on.
-    pub destination: P::Address,
+    pub destination: ::alloy_primitives::Address,
     /// Encoded calldata.
-    pub calldata: P::Calldata,
+    pub calldata: ::alloy_primitives::Bytes,
     /// Native value attached to the call.
-    pub value: P::Value,
+    pub value: ::alloy_primitives::U256,
     /// Maximum gas this transaction may consume.
     pub gas_limit: u64,
 }
@@ -134,21 +133,21 @@ pub struct TargetTransaction<P: ChainProtocol + ?Sized> {
 // Manual Clone / Debug: `#[derive]` generates `P: Clone` / `P: Debug`
 // bounds (since `P` appears in the struct), which narrows callers
 // whose `P` isn't `Clone` — even though the FIELD types
-// (`P::Address`, `P::Calldata`, `P::Value`) all are. Hand-written
+// (`::alloy_primitives::Address`, `::alloy_primitives::Bytes`, `::alloy_primitives::U256`) all are. Hand-written
 // impls use only the bounds `ChainProtocol` already supplies.
-impl<P: ChainProtocol + ?Sized> Clone for TargetTransaction<P> {
+impl Clone for TargetTransaction {
     fn clone(&self) -> Self {
         Self {
-            caller: self.caller.clone(),
-            destination: self.destination.clone(),
+            caller: self.caller,
+            destination: self.destination,
             calldata: self.calldata.clone(),
-            value: self.value.clone(),
+            value: self.value,
             gas_limit: self.gas_limit,
         }
     }
 }
 
-impl<P: ChainProtocol + ?Sized> std::fmt::Debug for TargetTransaction<P> {
+impl std::fmt::Debug for TargetTransaction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TargetTransaction")
             .field("caller", &self.caller)
@@ -183,14 +182,14 @@ pub struct TargetBatchSimulation {
 
 /// Inputs for the CCM-verification system transactions
 /// (`loadExecutionTable` + `executeIncomingCrossChainCall`) that
-/// [`CompositionBuilder::finalize`](crate::composition::CompositionBuilder::finalize)
+/// [`CompositionBuilder::finalize`](crate::protocol::composition::CompositionBuilder::finalize)
 /// runs when a target plan opts in.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TargetVerificationContext<P: ChainProtocol + ?Sized> {
+pub struct TargetVerificationContext {
     /// Caller for the two system txs (target chain's configured system address).
-    pub system_address: P::Address,
+    pub system_address: ::alloy_primitives::Address,
     /// Destination for the two system txs (target chain's CCM entrypoint).
-    pub entrypoint_address: P::Address,
+    pub entrypoint_address: ::alloy_primitives::Address,
     /// Gas limit for each system tx.
     pub gas_limit: u64,
 }
@@ -200,13 +199,13 @@ pub struct TargetVerificationContext<P: ChainProtocol + ?Sized> {
 ///
 /// One session per builder, lazily opened; the slot drain may chain a
 /// live session across consecutive source txs in the same slot (F1 —
-/// see [`CompositionBuilder::with_sessions`](crate::composition::CompositionBuilder::with_sessions));
+/// see [`CompositionBuilder::with_sessions`](crate::protocol::composition::CompositionBuilder::with_sessions));
 /// sessions never outlive their slot. Accumulates state across calls;
 /// `&mut self` on every method reflects that.
 ///
 /// `Send` only (source simulation is single-threaded). No `'static`
 /// bound on the trait itself so the source simulator can borrow a
-/// session as `&'a mut dyn TargetExecutionSession<Protocol = P> + 'a`.
+/// session as `&'a mut dyn TargetExecutionSession + 'a`.
 ///
 /// The `dispatcher` argument on [`execute`](Self::execute) supports
 /// nested cross-chain dispatch: a target-session inspector can call
@@ -214,10 +213,6 @@ pub struct TargetVerificationContext<P: ChainProtocol + ?Sized> {
 /// proxy call.
 #[async_trait::async_trait]
 pub trait TargetExecutionSession: Send {
-    /// Chain protocol this trait operates on. Constrain at the use
-    /// site to construct a trait object: `dyn Trait<Protocol = EvmProtocol>`.
-    type Protocol: ChainProtocol + 'static;
-
     /// Execute a single call on the target chain.
     ///
     /// `dispatcher` is consumed by nested cross-chain dispatch.
@@ -233,9 +228,9 @@ pub trait TargetExecutionSession: Send {
     /// [`ExecutorErrorKind::Missing`].
     async fn execute(
         &mut self,
-        req: ExecutionRequest<Self::Protocol>,
-        dispatcher: &mut (dyn Dispatcher<Protocol = Self::Protocol> + Send),
-    ) -> ExecutorResult<ExecutionResponse<Self::Protocol>>;
+        req: ExecutionRequest,
+        dispatcher: &mut (dyn Dispatcher + Send),
+    ) -> ExecutorResult<ExecutionResponse>;
 
     /// Capture an opaque snapshot of the session's current state. The
     /// returned box is fed back to [`rollback`](Self::rollback) to
@@ -273,7 +268,7 @@ pub trait TargetExecutionSession: Send {
     /// Retrieve the accumulated witness/overlay checkpoint after all
     /// calls — the prover-facing handoff distinct from the rollback
     /// snapshot above. Returns `None` if no calls have been executed.
-    async fn take_checkpoint(&mut self) -> Option<ProtocolCheckpoint<Self::Protocol>>;
+    async fn take_checkpoint(&mut self) -> Option<ProtocolCheckpoint>;
 }
 
 /// Type-erased session snapshot. Each [`TargetExecutionSession`] impl
@@ -290,14 +285,10 @@ pub type SessionSnapshot = Box<dyn std::any::Any + Send>;
 /// the chain hosting the canonical committed-root storage (L1 in this
 /// protocol) additionally implements [`CommittedRootReader`].
 ///
-/// Stored as `Arc<dyn ChainClient<Protocol = P> + Send + Sync>` in the
+/// Stored as `Arc<dyn ChainClient + Send + Sync>` in the
 /// composer's rollup map.
 #[async_trait::async_trait]
 pub trait ChainClient: Send + Sync + 'static {
-    /// Chain protocol this trait operates on. Constrain at the use
-    /// site to construct a trait object: `dyn Trait<Protocol = EvmProtocol>`.
-    type Protocol: ChainProtocol + 'static;
-
     /// Read this chain's own latest block-header `stateRoot`.
     ///
     /// Orthogonal to upstream-invariant-6 anchoring (which uses
@@ -324,7 +315,7 @@ pub trait ChainClient: Send + Sync + 'static {
     /// [`ExecutorErrorKind::Transport`].
     async fn begin_execution_session(
         &self,
-    ) -> ExecutorResult<Box<dyn TargetExecutionSession<Protocol = Self::Protocol> + Send>>;
+    ) -> ExecutorResult<Box<dyn TargetExecutionSession + Send>>;
 
     /// Simulate an ordered batch of target-chain transactions on a fresh
     /// target state. Implementations must commit each successful transaction
@@ -339,20 +330,20 @@ pub trait ChainClient: Send + Sync + 'static {
     /// [`ExecutorErrorKind::Serde`].
     async fn simulate_transactions(
         &self,
-        txs: &[TargetTransaction<Self::Protocol>],
+        txs: &[TargetTransaction],
     ) -> ExecutorResult<TargetBatchSimulation>;
 }
 
 /// Source-simulation capability. Supertrait of [`ChainClient`].
 ///
 /// Implemented only by the client for the rollup registered as the
-/// composition entry point (via [`ComposerBuilder::entry`](crate::composer::ComposerBuilder::entry)).
+/// composition entry point (via [`ComposerBuilder::entry`](crate::protocol::composer::ComposerBuilder::entry)).
 /// Follower clients implement [`ChainClient`] only; gRPC peers
 /// structurally cannot serve source simulation (the inspector runs
 /// in-process against live EVM state), so the split mirrors the wire
 /// reality.
 ///
-/// Stored as `Arc<dyn EntryChainClient<Protocol = P> + Send + Sync>`
+/// Stored as `Arc<dyn EntryChainClient + Send + Sync>`
 /// in the composer's `entry` slot. Trait upcasting (Rust 1.86+)
 /// re-registers it as `Arc<dyn ChainClient>` in the rollup map.
 #[async_trait::async_trait]
@@ -373,7 +364,7 @@ pub trait EntryChainClient: ChainClient {
     async fn simulate_source_tx(
         &self,
         raw_tx: Vec<u8>,
-        dispatcher: &mut (dyn Dispatcher<Protocol = Self::Protocol> + Send),
+        dispatcher: &mut (dyn Dispatcher + Send),
     ) -> ExecutorResult<()>;
 }
 
@@ -392,8 +383,8 @@ pub trait EntryChainClient: ChainClient {
 ///   `GetStateRoot` RPC.
 ///
 /// `Composer::builder` requires exactly one
-/// [`std::sync::Arc<dyn CommittedRootReader>`] via [`ComposerBuilder::root_reader`](crate::composer::ComposerBuilder::root_reader);
-/// [`Composer::simulate_and_resolve`](crate::composer::Composer::simulate_and_resolve) Phase 1 reads ALL rollups'
+/// [`std::sync::Arc<dyn CommittedRootReader>`] via [`ComposerBuilder::root_reader`](crate::protocol::composer::ComposerBuilder::root_reader);
+/// [`Composer::simulate_and_resolve`](crate::protocol::composer::Composer::simulate_and_resolve) Phase 1 reads ALL rollups'
 /// initial roots through this reader, including the entry rollup's
 /// own. The protocol expects committed roots — `EEZ.sol`'s
 /// `_applyStateDeltas` reverts `StateRootMismatch(rollupId)` for every

@@ -52,7 +52,7 @@
 use std::collections::HashMap;
 
 use alloy_primitives::{B256, U256};
-use eez_protocol::RollupId;
+use crate::protocol::RollupId;
 
 use crate::action::cross_chain_call_hash;
 use crate::types::ExecutionEntrySol;
